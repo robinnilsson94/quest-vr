@@ -14,3 +14,7 @@ Allt är egengjort för projektet. Inga tredjepartsmodeller, foton eller logotyp
 - Mått har jämförts med PDGA:s offentliga uppgifter om godkända korgar och discar (https://www.pdga.com/node/257041, https://www.pdga.com/node/20519).
 
 Bygg om: `<python med bpy, pillow, scipy> tools/basket/build.py <arbetsmapp> [--render]`
+
+## Referensfoton
+Endast för jämförelse av form och proportioner, inget av dem ingår i spelet: Wikimedia Commons
+"Disc golf basket.jpg", "Disc golf in basket.JPG", "Disc golfer and basket.jpg", "Orange Chainstar Pro disc golf basket at John S Taylor Disc Golf Park.JPG".

@@ -175,6 +175,23 @@ def cut(x, max_len):
 
 REC_LINK = [g for n in ("small_chain.wav",) for g in cut(src(n, 1500), .12)] + \
            [g for n in ("jingle.wav", "jingle2.wav", "jingle3.wav", "jingle4.wav", "jingle5.wav") for g in cut(src(n, 1200), .3)]
+# Rasslet efter träffarna i en riktig discgolfkorg får väga tyngst bland kornen.
+BASKET = filt(load(os.path.join(SRC, "basket.ogg")), "high", 90, zero=True)
+BASKET /= np.abs(BASKET).max()
+def basket_hits():
+    """Hittar de sex kasten i inspelningen: starka anslag med minst två sekunder emellan."""
+    # Kedjorna känns igen på diskanten; ett dovt slag mellan kasten räknas inte.
+    e = np.sqrt(np.convolve(filt(BASKET, "high", 7000) ** 2, np.ones(480) / 480, "same"))
+    out = []
+    for i in np.nonzero(e > .2 * e.max())[0]:
+        if not out or i - out[-1] > 2 * SR:
+            out.append(i)
+    return [max(0, i - 240) for i in out]
+
+
+BASKET_AT = basket_hits()
+REC_BASKET = [g for a in BASKET_AT for g in cut(BASKET[a + int(.25 * SR):a + int(1.6 * SR)], .12)]
+print("riktiga träffar", [round(float(a / SR), 2) for a in BASKET_AT], "korn", len(REC_BASKET))
 REC_BODY = [g for n in ("winch2.wav", "winch5.wav", "winch6.wav", "winch8.wav") for g in cut(src(n, 500), .1)]
 WASH = [onset(src(n, 900)) for n in ("chain_01.ogg", "chain_02.ogg", "chain_03.ogg", "chain_drop.wav")]
 print("inspelade korn: länk", len(REC_LINK), "kropp", len(REC_BODY))
@@ -184,6 +201,8 @@ BODY = [pitch(g, rng.uniform(.8, 1.3)) for g in REC_BODY for _ in range(2)]
 
 
 def grain(kind):
+    if rng.random() < .45:
+        return pitch(REC_BASKET[rng.integers(len(REC_BASKET))], rng.uniform(.88, 1.14))
     u = rng.random()
     if u < .58:
         return BANK[kind][rng.integers(len(BANK[kind]))]
@@ -269,6 +288,19 @@ def chain_hit(level):
     d = disc_body(f0=rng.uniform(150, 190))
     add(y, d / np.abs(d).max(), 0, (.24, .2, .17)[level])
     return y
+
+
+def real_hit(i, level):
+    """En riktig disc i en riktig korg. Bakgrundsljudet tonas bort med rasslet."""
+    a = BASKET_AT[i % len(BASKET_AT)]
+    dur = (0, 1.5, 2.1)[level]
+    y = BASKET[a:a + int((dur + .4) * SR)]
+    # Fler varianter än kast: samma träff i lite annan tonhöjd.
+    y = pitch(y, (1, .94, 1.06)[i // len(BASKET_AT)] * (.97 if level == 1 else 1))[:int(dur * SR)]
+    if level == 1:                               # mjukare kast har mindre diskant
+        y = .55 * y + .45 * filt(y, "low", 5500, 1)
+    t = np.arange(len(y)) / SR
+    return y * np.exp(-np.maximum(0, t - .5 * dur) / (.16 * dur))
 
 
 def rattle(n, span, kind="soft"):
@@ -583,7 +615,8 @@ def build():
         print(f"{name:10s} {n} st, {np.mean([len(x) for x in groups[name]]) / SR:.2f} s")
 
     for lv, tag in enumerate(("0", "1", "2")):
-        many("chain" + tag, lambda: chain_hit(lv), 8, (-18, -15, -14)[lv], hp=110, trim=-50)
+        it = iter(range(12))
+        many("chain" + tag, lambda: real_hit(next(it), lv) if lv else chain_hit(lv), 12 if lv else 8, (-18, -15, -14)[lv], hp=110, trim=-50 if lv == 0 else -44)
         many("cage" + tag, lambda: cage_hit(lv), 6, (-17, -16, -15)[lv], hp=90, trim=-48)
         many("rim" + tag, lambda: rim_hit(lv), 6, (-17, -16, -15)[lv], hp=130, trim=-48)
         many("band" + tag, lambda: band_hit(lv), 6, (-17, -16, -15)[lv], hp=110, trim=-48)

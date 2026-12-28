@@ -14,7 +14,7 @@ def readhdr(fn):
                 x+=n
     e=np.ldexp(1.0,o[...,3].astype(int)-136); return (o[...,:3]*e[...,None]).astype(np.float32)
 if __name__=='__main__':
-    h=readhdr('dl/ph/kloofendal_48d_partly_cloudy_puresky/kloofendal_48d_partly_cloudy_puresky_2k.hdr'); np.save('sky.npy',h)
+    h=readhdr('dl/ph/kloofendal_48d_partly_cloudy_puresky/kloofendal_48d_partly_cloudy_puresky_8k.hdr'); np.save('sky.npy',h)
     l=h.mean(2); y,x=np.unravel_index(l.argmax(),l.shape); print(h.shape,'max',l.max(),'at elev',90-y/h.shape[0]*180,'u',x/h.shape[1])
     for e in (0.5,2,5,10,20,40,70): r=h[int((90-e)/180*h.shape[0])]; print(e,np.median(r,0).round(3),r.max(0).round(2))
     from PIL import Image

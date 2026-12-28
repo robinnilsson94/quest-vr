@@ -47,6 +47,8 @@ p = lin(fn)
 save(grade(flatten(p, 0.7), (0.30, 0.232, 0.160), 0.85) ** (1 / 2.2), 'world-path.webp', 82)
 
 # Himmel: övre halvklotet, kodad som sqrt(L / 4). Solskivan klipps; solen är en egen lampa.
-h = np.load(f'{WORK}/sky.npy')[:512]
-h = np.minimum(h, 4.0)
-save(np.sqrt(h / 4) + np.random.default_rng(1).uniform(-0.5, 0.5, h.shape) / 255, 'world-sky.webp', 97)
+h = np.load(f'{WORK}/sky.npy')
+h = np.minimum(h[:len(h) // 2], 4.0)
+if h.shape[1] > 4096:  # 8k-förlagan halveras till 4096 x 1024
+    h = h.reshape(1024, 2, 4096, 2, 3).mean((1, 3))
+save(np.sqrt(h / 4) + np.random.default_rng(1).uniform(-0.5, 0.5, h.shape) / 255, 'world-sky.webp', 95)

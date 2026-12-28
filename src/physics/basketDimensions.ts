@@ -20,11 +20,11 @@ export const BASKET = {
   innerTopRadius: 0.15,
   chainTop: 1.35,
   chainBottomRadius: 0.045,
-  chainBottomY: 0.8,
+  chainBottomY: 0.75,
   /** Kedjelängd delat med avståndet mellan fästpunkterna. */
   chainSlack: 1.06,
   nodesPerStrand: 9,
   /** Länkens innermått längs kedjan; bestämmer antal länkar i modellen. */
-  linkPitch: 0.024,
-  linkWireRadius: 0.0019,
+  linkPitch: 0.034,
+  linkWireRadius: 0.0023,
 } as const;

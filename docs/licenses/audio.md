@@ -6,6 +6,7 @@ klipps, tonhöjdsändras och blandas in. Alla är CC0 1.0. Inget krav på namngi
 
 | Används i | Filer | Upphov | Licens och originalkälla | Hämtat från |
 |---|---|---|---|---|
+| Kedjeträffar (medel och hård), rasselkorn | basket.ogg, "Frisbee Hitting Chain Basket" | WavJunction.com | CC0, https://freesound.org/people/WavJunction.com/sounds/512684/ | cdn.freesound.org (förhandslyssning, 192 kbit/s) |
 | Kedjestänk | chain_01-03.ogg | rubberduck, "80 CC0 RPG SFX" | CC0, https://opengameart.org/content/80-cc0-rpg-sfx | github.com/zuujis-cc0/opengameart-sound-effect-10 |
 | Kedjekorn | Small_Chain_Rattle_01.wav | TokyoGeisha, "58 Random Sound Effects" | CC0, https://opengameart.org/content/58-random-sound-effects | samma |
 | Länkkorn | workshop - jingle 1-5.wav | bart, "68 Workshop Sounds" | CC0, https://opengameart.org/content/68-workshop-sounds | github.com/zuujis-cc0/opengameart-sound-effect-11 |

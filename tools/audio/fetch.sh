@@ -18,3 +18,5 @@ for i in 0 1 2 3 4; do
   get grass$i.ogg "$K/footstep_grass_00$i.ogg"; get plate_l$i.ogg "$K/impactPlate_light_00$i.ogg"
   get plate_m$i.ogg "$K/impactPlate_medium_00$i.ogg"; get soft$i.ogg "$K/impactSoft_medium_00$i.ogg"
 done
+# Riktig discgolfkorg: Freesound 512684, CC0. Förhandslyssningen räcker och kräver ingen inloggning.
+[ -s "$OUT/basket.ogg" ] || curl -sSf --retry 3 -o "$OUT/basket.ogg" https://cdn.freesound.org/previews/512/512684_9514571-hq.ogg

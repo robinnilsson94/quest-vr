@@ -192,7 +192,7 @@ Pn.done()
 
 # ---------------------------------------------------------------- kedjelänk
 def link(seg, sides, fat, bump):
-    g = Geo(); w = B['linkWireRadius']; hw = .0052; hl = B['linkPitch'] / 2 + w; k = seg // 2
+    g = Geo(); w = B['linkWireRadius']; hw = .0068; hl = B['linkPitch'] / 2 + w; k = seg // 2
     pts, rad = [], []
     for s in (0, 1):
         for x in np.linspace(0, np.pi, k):
