@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quest VR</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #101826; }
+      canvas { display: block; }
+      #ui {
+        position: fixed; inset: auto 0 0 0; padding: 32px 16px;
+        display: flex; flex-direction: column; align-items: center; gap: 12px;
+        font: 16px/1.4 system-ui, sans-serif; color: #e8eef7; text-align: center;
+      }
+      #enter {
+        min-width: 240px; padding: 20px 40px; border: 0; border-radius: 12px;
+        font: 600 22px system-ui, sans-serif; background: #ffb454; color: #101826; cursor: pointer;
+      }
+      #enter:disabled { background: #3a4659; color: #aab6c8; cursor: default; }
+      #enter:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+      #status { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="ui">
+      <button id="enter" type="button" disabled>Enter VR</button>
+      <p id="status" role="status">Kontrollerar VR-stöd …</p>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
