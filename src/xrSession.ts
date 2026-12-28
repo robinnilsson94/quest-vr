@@ -2,7 +2,7 @@ import type { WebGLRenderer } from 'three';
 
 const TARGET_FRAME_RATE = 72; // klaras av alla Quest-modeller med god marginal
 
-export async function setupEnterVr(renderer: WebGLRenderer): Promise<void> {
+export async function setupEnterVr(renderer: WebGLRenderer, onEnter: () => void): Promise<void> {
   const button = document.querySelector<HTMLButtonElement>('#enter')!;
   const status = document.querySelector<HTMLParagraphElement>('#status')!;
   const xr = navigator.xr;
@@ -14,15 +14,16 @@ export async function setupEnterVr(renderer: WebGLRenderer): Promise<void> {
     return;
   }
   if (!(await xr.isSessionSupported('immersive-vr').catch(() => false))) {
-    status.textContent = 'Inget headset hittades. Öppna sidan i Quests webbläsare.';
+    status.textContent = 'Inget headset hittades. Prova här: dra uppåt över bilden och släpp för att putta.';
     return;
   }
 
   button.disabled = false;
-  status.textContent = 'Ta upp båda kontrollerna och tryck på knappen.';
+  status.textContent = 'Ta upp kontrollerna och tryck på knappen.';
 
   button.addEventListener('click', async () => {
     button.disabled = true;
+    onEnter(); // ljud får bara startas av ett klick
     try {
       const session = await xr.requestSession('immersive-vr', {
         requiredFeatures: ['local-floor'],
