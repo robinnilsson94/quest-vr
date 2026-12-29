@@ -64,8 +64,13 @@ float valueNoise(vec2 p) {
 vec3 macroTint(vec2 p) {
   float a = valueNoise(p * 0.085 + 7.0);
   float b = valueNoise(p * 0.31 + 3.0);
-  vec3 dry = vec3(1.30, 1.08, 0.80), lush = vec3(0.74, 0.90, 0.80);
-  return mix(lush, dry, a * 0.65 + b * 0.35) * (0.9 + 0.2 * b);
+  vec3 dry = vec3(1.17, 1.04, 0.90), lush = vec3(0.62, 0.80, 0.70);
+  vec3 c = mix(lush, dry, smoothstep(0.15, 0.85, a * 0.6 + b * 0.4)) * (0.86 + 0.28 * b);
+  // Klöver och mossa i mörka fläckar, slitna torra partier
+  float m = valueNoise(p * 0.95 + 11.0) * 0.6 + valueNoise(p * 2.7 + 5.0) * 0.4;
+  c *= mix(vec3(1.0), vec3(0.62, 0.84, 0.72), smoothstep(0.58, 0.74, m) * 0.8);
+  c *= mix(vec3(1.0), vec3(1.22, 1.06, 0.98), smoothstep(0.42, 0.26, m) * (0.3 + 0.7 * a));
+  return c;
 }
 // Svaga klippränder på greenen
 float mowStripe(vec2 p) {

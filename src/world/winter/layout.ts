@@ -63,7 +63,7 @@ export function trailDistance(x: number, z: number): number {
 const clear = (x: number, z: number, trail: number, lamp: number): boolean =>
   trailDistance(x, z) > trail && LAMPS.every((l) => (l.x - x) ** 2 + (l.z - z) ** 2 > lamp * lamp);
 
-export const winterTrees = (): TreePlacement[] => placeTrees().filter((t) => clear(t.x, t.z, 2.3, 2.6));
+export const winterTrees = (): TreePlacement[] => placeTrees(false).filter((t) => clear(t.x, t.z, 2.3, 2.6));
 
 export interface Sapling { x: number; y: number; z: number; height: number; tint: number }
 /** Översnöade granplantor i brynet. */

@@ -84,12 +84,12 @@ void main() {
   a = (a - 0.36) / max(fwidth(a), 0.08) + 0.5;
   if (a < 0.1) discard;
   vec3 view = normalize(vPos - cameraPosition);
-  vec3 albedo = t.rgb * mix(vec3(0.95, 1.1, 0.95), vec3(1.5, 1.25, 0.95), vRoot.y);
-  albedo *= mix(vec3(1.0), vec3(1.05, 1.2, 1.9), step(0.5, vUv.x));
+  vec3 albedo = t.rgb * mix(vec3(0.62, 0.70, 0.55), vec3(1.25, 1.02, 0.80), vRoot.y);
+  albedo *= mix(vec3(1.0), vec3(1.0, 1.05, 1.35), step(0.5, vUv.x));
   float sun = smoothstep(-0.5, 1.0, dot(normalize(vN), uSunDir)) * sunVisible(vPos * vec3(1.0, 0.0, 1.0) + vec3(0.0, vPos.y, 0.0));
   float back = max(dot(view, uSunDir), 0.0);
   float ao = mix(0.55, 1.0, smoothstep(0.0, mix(0.12, 0.7, vRoot.z), vRoot.x));
-  vec3 c = albedo * ao * (uSun * (sun * 0.75 + back * back * sun * 0.7) + uSky * 1.45 + uBounce * 0.4);
+  vec3 c = albedo * ao * (uSun * (sun * 0.75 + back * back * sun * 0.7) + uSky * 1.2 + uBounce * 0.4);
   gl_FragColor = vec4(worldFog(c, vPos - cameraPosition), clamp(a, 0.0, 1.0));
   ${OUTPUT}
 }`,

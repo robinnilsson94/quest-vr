@@ -23,7 +23,7 @@ interface LayerSpec {
 const HIGH: LayerSpec[] = [
   { name: 'nära', cell: 1, blades: 780, tris: 1, radius: 3.5, width: 0.0045, roughOnly: false },
   { name: 'mellan', cell: 1, blades: 260, tris: 1, radius: 7.6, width: 0.0095, roughOnly: false },
-  { name: 'högt', cell: 2, blades: 330, tris: 1, radius: 19, width: 0.0112, roughOnly: true },
+  { name: 'högt', cell: 2, blades: 520, tris: 1, radius: 19, width: 0.0066, roughOnly: true },
 ];
 const LOW: LayerSpec[] = [
   { name: 'nära', cell: 1, blades: 300, tris: 1, radius: 3, width: 0.006, roughOnly: false },
@@ -53,7 +53,7 @@ void main() {
   float path = smoothstep(0.62, 0.3, light.b);
   float tuft = valueNoise(root * 1.7);
   float tall = mix(0.10, 0.36, tuft) * (1.0 - 0.45 * forest);
-  float h = mix(0.028 + 0.022 * rnd2, tall * (0.55 + 0.6 * rnd2), rough);
+  float h = mix(0.028 + 0.022 * rnd2, tall * (0.35 + 0.95 * rnd2 * rnd2), rough);
   h *= mix(1.0, step(rnd2, 0.45), forest) * path;
   h *= mix(1.0, smoothstep(0.0, 0.35, rough), uRough);
   vec3 toCam = cameraPosition - vec3(root.x, position.y, root.y);
@@ -77,9 +77,9 @@ void main() {
   p.y += aCell.w;
   vec3 view = normalize(p - cameraPosition);
   // Färg: mörk rot, ljus spets, enstaka torra strån. Medelvärdet följer marktexturen.
-  vec3 green = mix(vec3(0.050, 0.100, 0.020), vec3(0.135, 0.195, 0.048), rnd2);
+  vec3 green = mix(vec3(0.045, 0.076, 0.018), vec3(0.122, 0.148, 0.042), rnd2);
   vec3 straw = vec3(0.24, 0.20, 0.095);
-  vec3 albedo = mix(green, straw, step(0.9, fract(rnd * 17.0)) * 0.75 + rough * 0.16 * t);
+  vec3 albedo = mix(green, straw, step(mix(0.9, 0.80, rough), fract(rnd * 17.0)) * 0.75 + rough * 0.14 * t);
   albedo *= macroTint(root) * mix(mowStripe(root), 0.92, rough);
   float rootDark = mix(mix(0.38, 0.26, rough), 1.4, t);
   float back = pow(max(dot(view, uSunDir * vec3(1.0, 0.35, 1.0)), 0.0), 3.0);

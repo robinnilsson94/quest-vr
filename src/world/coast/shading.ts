@@ -15,7 +15,7 @@ export const uniforms = {
   uTime: { value: 0 },
   uWind: { value: new Vector3() },
   uSunDir: { value: new Vector3(...SUN) },
-  uSun: { value: new Color(5.2, 3.35, 1.75) },
+  uSun: { value: new Color(4.9, 3.42, 2.05) },
   uSky: { value: new Color(0.30, 0.36, 0.49) },
   uBounce: { value: new Color(0.24, 0.18, 0.14) },
   uFog: { value: new Color(0.50, 0.49, 0.52) },

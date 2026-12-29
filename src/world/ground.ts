@@ -102,6 +102,8 @@ if (camDist < NEAR) {
 // Nära: skarpt, med den grova skalan bara som ljusvariation. På håll tar den över.
 float gm = dot(g2, vec3(5.2));
 vec3 surface = mix(g1 * (0.62 + 0.38 * gm), g2, 0.75 * smoothstep(5.0, 34.0, camDist));
+// Nordisk gräsmatta: mer oliv än smaragd.
+surface *= vec3(0.90, 0.76, 0.86);
 vec4 tint = texture2D(tTint, wp / (2.0 * ${HALF}) + 0.5);
 tint.rgb *= 1.7;
 if (max(abs(wp.x), abs(wp.y)) > ${HALF} - 0.5) tint = vec4(surfaceTint(wp), smoothstep(0.93, 0.62, baked.g));

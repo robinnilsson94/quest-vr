@@ -80,8 +80,10 @@ void main() {
   col += uSun * (sharp * 7.0 + wide * 0.30) * (0.25 + 0.75 * fresnel) * step(0.0, vDepth + 0.6);
   // Tunn ljus kant där vattnet slickar hällen
   float lap = 0.06 * sin(uTime * 0.8 + texture2D(tMacro, p / 23.0).b * 7.0);
-  float foam = (1.0 - smoothstep(0.0, 0.16, abs(vDepth - 0.05 + lap))) * smoothstep(0.02, 0.16, a.x + b.y + 0.06);
-  col = mix(col, vec3(0.75, 0.72, 0.68), foam * 0.35 * (1.0 - smoothstep(30.0, 90.0, dist)));
+  float foam = (1.0 - smoothstep(0.0, 0.16, abs(vDepth - 0.05 + lap))) * smoothstep(-0.02, 0.14, a.x + b.y + 0.06);
+  // Andra, glesare bården längre ut där dyningen bryter
+  foam = max(foam, 0.6 * (1.0 - smoothstep(0.0, 0.10, abs(vDepth - 0.42 + lap * 2.0))) * smoothstep(0.08, 0.20, b.x + c.y * 0.6 + 0.05));
+  col = mix(col, vec3(0.75, 0.72, 0.68), foam * 0.62 * (1.0 - smoothstep(40.0, 130.0, dist)));
   col = worldFog(col, from);
   gl_FragColor = vec4(col, 1.0);
   ${OUTPUT}

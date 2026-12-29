@@ -92,13 +92,15 @@ void main() {
 #else
   // Snön ligger i klumpar ovanpå grenarna; barren sticker fram i kanterna och undertill.
   float lum = dot(t.rgb, vec3(0.3, 0.6, 0.1));
-  float lump = texture2D(uLump, (vUv * 46.0 + vC.b * 17.0) / ${LUMP_PERIOD.toFixed(1)}).r;
+  float lump = texture2D(uLump, (vUv * 21.0 + vC.b * 17.0) / ${LUMP_PERIOD.toFixed(1)}).r;
   float up = normalize(vN).y * (gl_FrontFacing ? 1.0 : 0.35);
-  float snow = smoothstep(0.34, 0.66, lump * 0.62 + up * 0.44 + smoothstep(0.01, 0.10, lum) * 0.16);
-  snow = 0.14 + 0.86 * snow * smoothstep(0.15, 0.6, t.a);
-  vec3 albedo = mix(t.rgb * vec3(0.75, 0.85, 0.9), vec3(0.76, 0.79, 0.84) * (0.72 + 0.28 * lump), snow * 0.94);
+  // Belysta barr i förlagan ligger överst på grenen: där fastnar snön. Mjuk övergång, annars ser kronan kamouflagemålad ut.
+  float top = smoothstep(0.012, 0.085, lum);
+  float snow = smoothstep(0.16, 0.76, lump * 0.50 + up * 0.40 + top * 0.34);
+  snow = 0.10 + 0.90 * snow * smoothstep(0.15, 0.6, t.a) * mix(0.55, 1.0, vC.r);
+  vec3 albedo = mix(t.rgb * vec3(0.85, 0.95, 1.0), vec3(0.76, 0.79, 0.84) * (0.55 + 0.45 * top), snow * 0.92);
 #endif
-  float ao = mix(0.35, 1.0, vC.r);
+  float ao = mix(0.20, 1.0, vC.r * sqrt(vC.r));
   ${shade('vLight.x * (0.35 + 0.65 * ao)', 'ao * (0.62 + 0.38 * normalize(vN).y)', 'clamp(a, 0.0, 1.0)')}
 }
 `;
@@ -307,7 +309,7 @@ void main() {
   if (a < 0.1 || vShade.z > 0.985) discard;
 #ifdef SAPLING
   float lump = valueNoise(vUv * vec2(150.0, 38.0) + vPos.x) * 0.6 + valueNoise(vUv * vec2(420.0, 105.0)) * 0.4;
-  float snow = smoothstep(0.30, 0.58, lump + dot(t.rgb, vec3(0.6))) * smoothstep(0.2, 0.6, t.a);
+  float snow = smoothstep(0.12, 0.66, lump + dot(t.rgb, vec3(0.6))) * smoothstep(0.2, 0.6, t.a);
   vec3 albedo = mix(t.rgb * vec3(0.6, 0.7, 0.75), vec3(0.74, 0.77, 0.82), snow * 0.92);
 #else
   vec3 albedo = t.rgb * t.rgb;

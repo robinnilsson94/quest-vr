@@ -59,7 +59,7 @@ const flat = (r: number, g: number, b: number): Texture => {
 export async function createWorld(renderer: WebGLRenderer, options: { quality?: WorldQuality; baked?: boolean } = {}): Promise<World> {
   const { quality = 'high', baked = true } = options;
   const [grass, grassNormal, forest, path, sky, light, basketShadow, foliage, bark, impostors, under, rock, wood, treeGeo, rockGeo, env] = await Promise.all([
-    texture('world-grass.webp', { repeat: true, anisotropy: 4 }),
+    texture('world-grass.webp', { repeat: true, anisotropy: quality === 'high' ? 8 : 4 }),
     texture('world-grass-n.webp', { repeat: true, srgb: false, anisotropy: 2 }),
     texture('world-forest.webp', { repeat: true, anisotropy: 2 }),
     texture('world-path.webp', { repeat: true, anisotropy: 4 }),

@@ -58,7 +58,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   const high = options.quality === 'high';
   const data = { srgb: false } as const;
   const [rock, rockNormal, macro, macroNormal, water, sky, plants, foliage, bark, impostors, wood, gltf] = await Promise.all([
-    texture('coast-rock', { wrap: RepeatWrapping, anisotropy: 4 }),
+    texture('coast-rock', { wrap: RepeatWrapping, anisotropy: 8 }),
     texture('coast-rock-n', { ...data, wrap: RepeatWrapping, anisotropy: 2 }),
     texture('coast-macro', { ...data, wrap: MirroredRepeatWrapping, flipY: false, anisotropy: 4 }),
     texture('coast-macro-n', { ...data, wrap: MirroredRepeatWrapping, flipY: false, anisotropy: 2 }),
@@ -90,7 +90,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   const pines = new NearTrees(geometries, foliage, bark, nearPines());
   const forest = createCards('skog', cards([...inlandTrees(), ...islandTrees()]), impostors, [341 / 2048, 674 / 2048], [2048, 2048], 0.5);
   // Trädens material delar normalt skogsparkens ljus; byt till kustens uniformer.
-  const treeLight = { uSky: { value: uniforms.uSky.value.clone().multiplyScalar(1.9) }, uBounce: { value: new Color(0.45, 0.38, 0.27) } };
+  const treeLight = { uSky: { value: uniforms.uSky.value.clone().multiplyScalar(1.6) }, uBounce: { value: new Color(0.45, 0.38, 0.27) } };
   const adopt = (o: Object3D) => { if (o instanceof Mesh) Object.assign((o.material as ShaderMaterial).uniforms, uniforms, treeLight); };
   pines.group.traverse(adopt);
   adopt(forest);

@@ -31,6 +31,7 @@ void main() {
   dy.x -= floor(dy.x + 0.5);
   vec3 c = textureGrad(map, uv, dx, dy).rgb;
   c = c * c * 4.0;
+  c = mix(vec3(dot(c, vec3(0.25, 0.65, 0.10))), c, 0.80);
   // Varmare eftermiddagsljus än originalets middag, dis mot horisonten.
   float s = max(dot(d, uSunDir), 0.0);
   c *= mix(vec3(0.96, 1.0, 1.0), vec3(1.16, 1.0, 0.84), 0.45 + 0.55 * s * s);

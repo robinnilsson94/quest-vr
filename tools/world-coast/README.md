@@ -5,7 +5,7 @@ Python med numpy, scipy och pillow. Källorna (alla CC0, se docs/licenses/coast.
 | Fil i `dl/` | Källa (dl.polyhaven.org/file/ph-assets/…) |
 |---|---|
 | kloppenheim_06_puresky.4k | HDRIs/hdr/4k/kloppenheim_06_puresky_4k.hdr |
-| t_rock_04.jpg, n_rock_04.jpg | Textures/jpg/1k/rock_04/rock_04_diff_1k.jpg, …_nor_gl_1k.jpg |
+| t_rock_08_2k.jpg, n_rock_08_2k.jpg | Textures/jpg/2k/rock_08/rock_08_diff_2k.jpg, …_nor_gl_2k.jpg |
 | t_rock_boulder_dry.jpg | Textures/jpg/1k/rock_boulder_dry/rock_boulder_dry_diff_1k.jpg |
 
 `python -I bake_textures.py dl <repo> [sky,rock,macro,water,plants]` skriver `public/textures/coast-*.webp` och `src/world/coast/tufts.json`

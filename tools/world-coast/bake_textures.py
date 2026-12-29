@@ -40,24 +40,25 @@ if 'sky' in only:
     Image.fromarray((im * 255 + rng.random(im.shape) * .99).astype(np.uint8)).save(P('coast-sky.webp'), quality=88, method=6)
 
 if 'rock' in only:
-    c = np.asarray(Image.open(os.path.join(dl, 't_rock_04.jpg')).convert('RGB').resize((1024, 1024))).astype(np.float32) / 255
-    d = np.asarray(Image.open(os.path.join(dl, 't_rock_boulder_dry.jpg')).convert('RGB').resize((1024, 1024))).astype(np.float32) / 255
-    # Lägre kontrast och rosagrå ton: granit i stället för sandsten. Storskaliga ljusskillnader tas bort (upprepning).
-    lum = c.mean(2, keepdims=True); low = np.stack([nd.gaussian_filter(c[..., k], 90, mode='wrap') for k in range(3)], 2)
-    c = c / low * low.mean((0, 1))
-    mid = np.stack([nd.gaussian_filter(c[..., k], 7, mode='wrap') for k in range(3)], 2); c = c * (mid.mean((0, 1)) / mid) ** .62  # mindre fläckigt, mer korn
-    lum = c.mean(2, keepdims=True)
-    g = lum + (c - lum) * .75
-    g = (g - g.mean()) * .82 + .55
-    # Gnejsens kristaller: fältspat, kvarts, glimmer
-    cr = nd.gaussian_filter(rng.random((1024, 1024)).astype(np.float32), 1.1, mode='wrap'); cr = (cr - cr.mean()) / cr.std()
-    g += (cr[..., None] * .045); g += np.clip(cr - 1.3, 0, 1)[..., None] * np.array([.12, .07, .05]); g -= np.clip(-cr - 1.4, 0, 1)[..., None] * .22
-    g *= np.array([1.03, .985, .965])
-    Image.fromarray((np.clip(g, 0, 1) * 255).astype(np.uint8)).save(P('coast-rock.webp'), quality=84, method=6)
-    n = Image.open(os.path.join(dl, 'n_rock_04.jpg')).convert('RGB').resize((1024, 1024), Image.LANCZOS)
+    S = 2048
+    c = np.asarray(Image.open(os.path.join(dl, 't_rock_08_2k.jpg')).convert('RGB').resize((S, S), Image.LANCZOS)).astype(np.float32) / 255
+    c = c ** 2.2
+    # Storskaliga ljusskillnader dämpas (upprepning), fläckar och porer får vara kvar: det är de som gör hällen till sten.
+    low = np.stack([nd.gaussian_filter(c[..., k], 220, mode='wrap') for k in range(3)], 2)
+    c = c * (low.mean((0, 1)) / low) ** .85
+    lum = c.mean(2, keepdims=True); c = lum + (c - lum) * .55
+    c = c / c.mean((0, 1)) * np.array([.285, .268, .250])
+    m = c.mean(); c = np.clip(m * (np.maximum(c, 1e-4) / m) ** .95, 0, 1)
+    # Granitens kristaller: ljus fältspat, svart glimmer, 2-5 mm
+    cr = nd.gaussian_filter(rng.random((S, S)).astype(np.float32), 1.3, mode='wrap'); cr = (cr - cr.mean()) / cr.std()
+    c *= (1 + .10 * cr + .55 * np.clip(cr - 1.5, 0, 1) - .60 * np.clip(-cr - 1.5, 0, 1))[..., None]
+    print('rock linjärt medel', c.mean((0, 1)))
+    Image.fromarray((np.clip(c, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)).save(P('coast-rock.webp'), quality=80, method=6)
+    n = np.asarray(Image.open(os.path.join(dl, 'n_rock_08_2k.jpg')).convert('RGB').resize((1024, 1024), Image.LANCZOS)).copy()
     # b = grov ljusvariation från en annan häll, används som lav/fläckmask i större skala
+    d = np.asarray(Image.open(os.path.join(dl, 't_rock_boulder_dry.jpg')).convert('RGB').resize((1024, 1024))).astype(np.float32) / 255
     dl_ = d.mean(2); dl_ = dl_ - nd.gaussian_filter(dl_, 120, mode='wrap'); dl_ = np.clip(.5 + dl_ * 1.8, 0, 1)
-    n = np.asarray(n).copy(); n[..., 2] = (dl_ * 255).astype(np.uint8)
+    n[..., 2] = (dl_ * 255).astype(np.uint8); print('normal medel', n.mean((0, 1)) / 255)
     Image.fromarray(n).save(P('coast-rock-n.webp'), quality=84, method=6)
 
 if 'macro' in only:
@@ -101,11 +102,11 @@ if 'macro' in only:
     big = nd.map_coordinates(noise(N, 14, 21, 4), [((v * 1.0 + HALF) / px) % N, ((u * .35 + HALF) / px) % N], order=1, mode='grid-wrap')
     stri = nd.map_coordinates(noise(N, 90, 22, 3), [((v + HALF) / px) % N, ((u * .08 + HALF) / px) % N], order=1, mode='grid-wrap')
     # Skållor: tunna skikt som spruckit loss ger låga trappsteg med mjuk kant
-    st = noise(N, 7, 41, 5, .5) + .10 * (stri - .5); steps = sum(1 / (1 + np.exp(-(st - q) / .0035)) for q in (.34, .47, .58, .70))
+    st = noise(N, 7, 41, 5, .5) + .10 * (stri - .5); steps = sum(1 / (1 + np.exp(-(st - q) / .0022)) for q in (.34, .47, .58, .70))
     # Ådror: ljus pegmatit och mörk amfibolit
     vn = nd.map_coordinates(noise(N, 9, 51, 5, .45), [((v * 1.2 + HALF) / px) % N, ((u * .3 + HALF) / px) % N], order=1, mode='grid-wrap')
     vein = np.exp(-((vn - .52) / .008) ** 2) + .8 * np.exp(-((vn - .66) / .005) ** 2) - .8 * np.exp(-((vn - .40) / .010) ** 2)
-    hgt = big * .50 + stri * .016 + steps * .035 - .05 * np.exp(-np.maximum(sd, 0) / .07) - .035 * np.exp(-np.maximum(sd, 0) / .35)
+    hgt = big * .33 + stri * .024 + steps * .060 - .05 * np.exp(-np.maximum(sd, 0) / .07) - .035 * np.exp(-np.maximum(sd, 0) / .35)
     hgt = nd.gaussian_filter(hgt, .8)
     gz, gx = np.gradient(hgt, px)
     nx, nz = np.clip(-gx * 1.0, -1, 1), np.clip(-gz * 1.0, -1, 1)

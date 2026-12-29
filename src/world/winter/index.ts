@@ -39,7 +39,7 @@ async function geometries(name: string): Promise<Map<string, BufferGeometry>> {
 export async function create(renderer: WebGLRenderer, options: { quality: WorldQuality }): Promise<Course> {
   const high = options.quality === 'high';
   const [snow, light, tracks, basketShadow, twigs, foliage, bark, under, rock, wood, treeGeo, rockGeo] = await Promise.all([
-    texture('winter-snow.webp', { repeat: true, anisotropy: 4 }),
+    texture('winter-snow.webp', { repeat: true, anisotropy: high ? 8 : 4 }),
     texture('winter-light.webp'),
     texture('winter-tracks.webp', { anisotropy: 4 }),
     texture('winter-basket-shadow.webp', { anisotropy: 2 }),

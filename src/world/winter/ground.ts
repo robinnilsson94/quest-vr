@@ -115,14 +115,14 @@ vec3 sky = uSky * (0.55 + 0.45 * wn.y) * open;
 sky += uFogGlow * 0.16 * max(dot(wn, normalize(uGlow + vec3(0.0, 0.3, 0.0))), 0.0) * open;
 vec3 c = albedo * (uLampColor * lamp + sky);
 // Gnistor: glesa kristaller som blänker i vissa vinklar, bara på nära håll.
-float fade = 1.0 - smoothstep(3.0, 9.0, camDist);
+float fade = 1.0 - smoothstep(5.0, 14.0, camDist);
 if (fade > 0.01) {
   vec2 cell = floor(wp * 95.0);
   float r1 = hash12(cell), r2 = hash12(cell + 71.7);
   vec2 f = fract(wp * 95.0) - 0.5;
   float phase = fract(r2 * 9.0 + dot(normalize(fromCam), vec3(7.0, 5.0, 6.0)) * (1.0 + r2));
-  float glint = step(0.972, r1) * smoothstep(0.86, 1.0, 1.0 - abs(phase * 2.0 - 1.0)) * smoothstep(0.45, 0.1, length(f));
-  c += (uLampColor * lamp * 2.6 + sky * 1.5) * glint * fade * (1.0 - path * 0.6);
+  float glint = step(0.955, r1) * smoothstep(0.86, 1.0, 1.0 - abs(phase * 2.0 - 1.0)) * smoothstep(0.45, 0.1, length(f));
+  c += (uLampColor * lamp * 4.0 + sky * 3.0) * glint * fade * (1.0 - path * 0.6);
 }
 reflectedLight.directDiffuse = c;
 reflectedLight.indirectDiffuse = vec3(0.0);

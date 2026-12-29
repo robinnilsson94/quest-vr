@@ -3,7 +3,7 @@ import {
   Matrix4, Mesh, Quaternion, ShaderMaterial, Vector3, type BufferGeometry, type Texture,
 } from 'three';
 import { IMPOSTOR_HEIGHT } from './impostorHeights';
-import { TREE_KINDS, placeTrees, placeUnderstory, type TreePlacement } from './layout';
+import { TREE_KINDS, placeGroundCover, placeTrees, placeUnderstory, type TreePlacement } from './layout';
 import { COMMON, OUTPUT, shared } from './shading';
 import type { ViewCone } from './view';
 
@@ -52,12 +52,17 @@ void main() {
   a = (a - 0.42) / max(fwidth(a), 0.08) + 0.5;
   if (a < 0.1) discard;
   vec3 view = normalize(vPos - cameraPosition);
-  vec3 albedo = t.rgb * mix(vec3(0.86, 0.95, 0.9), vec3(1.16, 1.06, 0.9), vTint);
+  vec3 albedo = t.rgb * mix(vec3(0.80, 0.93, 0.88), vec3(1.14, 1.04, 0.86), vTint);
+  // Varje gren har sin egen ton: gamla barr mörkare och blåare, årsskott ljusare. Bryter upp kronan.
+  albedo *= mix(vec3(0.62, 0.70, 0.74), vec3(1.22, 1.16, 0.98), vC.b);
+  albedo = mix(vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), albedo, 0.86);
   float nl = dot(normalize(vN), uSunDir);
   float sun = smoothstep(-0.35, 1.0, nl) * vC.r;
   float back = max(dot(view, uSunDir), 0.0);
   float glow = back * back * (0.25 + 0.75 * back) * vC.r;
-  vec3 c = albedo * (uSun * (sun * 0.95 + glow * 0.55) + uSky * vC.r * (0.55 + 0.45 * vN.y) + uBounce * 0.5);
+  // Kronans inre släpper in lite ljus: djupet mellan grenarna är det som skiljer ett träd från en kuliss.
+  float deep = vC.r * vC.r;
+  vec3 c = albedo * (uSun * (sun * mix(0.55, 1.12, deep) + glow * 0.5) + uSky * mix(vC.r, deep, 0.6) * (0.55 + 0.45 * vN.y) + uBounce * 0.5 * vC.r);
   gl_FragColor = vec4(worldFog(c, vPos - cameraPosition), clamp(a, 0.0, 1.0));
   ${OUTPUT}
 }
@@ -282,7 +287,7 @@ export function splitTrees(nearLimit: number): { near: TreePlacement[]; far: Car
 }
 
 export function understoryCards(): Card[] {
-  return placeUnderstory().map((p, i) => ({
+  return [...placeUnderstory(), ...placeGroundCover()].map((p, i) => ({
     x: p.x, y: p.y, z: p.z, height: p.height, u: p.kind * 0.25, v: 0, tint: p.tint, light: 0.55, mirror: i % 2 === 0,
   }));
 }

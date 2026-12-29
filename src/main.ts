@@ -10,11 +10,11 @@ import { saveSettings } from './game/settings';
 import { PlayerHand, PutterCharacter } from './human';
 import { COURSES, type Course, type CourseId, type CourseInfo } from './world/courses';
 import type { WorldQuality } from './world/index';
+import { browserStorage, Sharpness } from './sharpness';
 import { setupSessions } from './xrSession';
 
 const FPS_INTERVAL = 1; // sekunder
 const LOW_FPS = 66;
-const FOVEATION = 0.6;
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
 const picker = document.querySelector<HTMLFieldSetElement>('#courses')!;
@@ -26,7 +26,7 @@ async function start(): Promise<void> {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor'); // y = 0 är ditt riktiga golv
-  renderer.xr.setFoveation(FOVEATION);
+  const sharpness = new Sharpness(renderer.xr, LOW_FPS, browserStorage());
   document.body.prepend(renderer.domElement);
 
   const camera = new PerspectiveCamera(60, 1, 0.05, 600);
@@ -139,7 +139,7 @@ async function start(): Promise<void> {
       else game.sessionChanged(true);
     },
     onEnd: (mode) => {
-      renderer.xr.setFoveation(FOVEATION);
+      sharpness.restart();
       game.sessionChanged(false);
       resetCamera();
       if (mode !== 'immersive-ar') return;
@@ -163,11 +163,11 @@ async function start(): Promise<void> {
   let last = 0;
   let frames = 0;
   let since = 0;
-  let slow = 0;
   renderer.setAnimationLoop((milliseconds) => {
     const time = milliseconds / 1000;
     const dt = last ? Math.min(0.1, Math.max(0, time - last)) : 0;
     last = time;
+    if (renderer.xr.isPresenting) sharpness.apply();
     game.update(time, dt);
     game.updatePlace(time);
     renderer.render(game.scene, camera);
@@ -177,9 +177,7 @@ async function start(): Promise<void> {
     const fps = Math.round(frames / (time - since));
     if (renderer.xr.isPresenting) {
       game.setFps(fps);
-      // Räcker inte farten sänks skärpan i ytterkanten innan något annat.
-      slow = fps < LOW_FPS ? slow + 1 : 0;
-      if (slow === 3) renderer.xr.setFoveation(1);
+      sharpness.measured(fps);
     }
     frames = 0;
     since = time;

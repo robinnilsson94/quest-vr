@@ -110,8 +110,12 @@ const HERO: readonly (readonly [number, number, number, number, number])[] = [
   [2, -21, 10, 1.4, 0.95], [4, -18.2, 16, 4.4, 1.0], [1, -20.5, -5.2, 3.0, 1.0],
   [2, -17.4, -9.2, 5.1, 0.45], [0, -24.5, -1.0, 2.0, 1.0],
 ];
+/** Skogsparkens solsida: kronornas skuggor faller fläckvis över greenen, som i en riktig glänta. Sist i listan, så att resten av skogen står kvar. */
+const SUN_SIDE: typeof HERO = [
+  [6, 15.6, 5.6, 1.1, 1.0], [8, 9.4, 11.6, 3.3, 1.0], [5, 16.2, 14.6, 0.3, 1.0], [7, -9.6, 15.4, 2.4, 0.95],
+];
 
-export function placeTrees(): TreePlacement[] {
+export function placeTrees(sunSide = true): TreePlacement[] {
   const rnd = random(20260);
   const trees: TreePlacement[] = [];
   const add = (kind: number, x: number, z: number, rotation: number, scale: number) =>
@@ -138,7 +142,22 @@ export function placeTrees(): TreePlacement[] {
       add(kind, x, z, rot, size * (kind === 2 ? 0.55 + rnd() * 0.6 : 1));
     }
   }
+  if (sunSide) for (const [k, x, z, r, s] of SUN_SIDE) add(k, x, z, r, s);
   return trees;
+}
+
+/** Blåbärsris och låga ormbunkar i sjok längs brynet, så att gräset inte slutar tvärt mot bar skogsmark. */
+export function placeGroundCover(): ReturnType<typeof placeUnderstory> {
+  const rnd = random(4711);
+  const out: ReturnType<typeof placeUnderstory> = [];
+  for (let i = 0; i < 9000 && out.length < 1100; i++) {
+    const a = rnd() * Math.PI * 2, d = 15.5 + rnd() ** 1.3 * 26;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d, h = rnd(), tint = rnd() * 0.55, k = rnd();
+    const patch = Math.sin(x * 0.55 + 1.7) * Math.cos(z * 0.48 - 0.6) + 0.5 * Math.sin(x * 1.3 - z * 1.1);
+    if (forestMask(x, z) < 0.25 || patch < 0.05 || pathDistance(x, z) < 1.4) continue;
+    out.push({ x, y: groundHeight(x, z) - 0.05, z, kind: k < 0.72 ? 1 : 0, height: 0.26 + 0.34 * h, tint });
+  }
+  return out;
 }
 
 /** Småplantor och buskar i skogsbrynet (ritas som plan): [x, z, höjd, sort, slump]. */
