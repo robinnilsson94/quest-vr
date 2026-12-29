@@ -18,9 +18,10 @@ export function setupMouse(canvas: HTMLCanvasElement, game: Game, active: () => 
     if (pull < 0.05) return;
     // Drag över 35 % av höjden motsvarar en normal putt på avståndet.
     const from = game.mouseOrigin();
-    const speed = Math.min(18, puttSpeed(from.z) * (0.45 + (0.55 * pull) / 0.35));
+    const distance = Math.hypot(from.x, from.z);
+    const speed = Math.min(18, puttSpeed(distance) * (0.45 + (0.55 * pull) / 0.35));
     const yaw = Math.atan2(-from.x, from.z) + side * 0.5;
-    const elevation = (0.5 * 9.81 * 0.7 * from.z) / puttSpeed(from.z) ** 2;
+    const elevation = (0.5 * 9.81 * 0.7 * distance) / puttSpeed(distance) ** 2;
     game.throwDisc(makeRelease(from, speed, 8, elevation, yaw, 0.09, 0.03, false), 'player');
   });
   window.addEventListener('keydown', ({ key }) => {

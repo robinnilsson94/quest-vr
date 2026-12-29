@@ -5,16 +5,19 @@ import {
 import type { Ambience, GameAudio } from '../audio';
 import { BASKET_STYLES, DISC_DESIGNS, type BasketView, type DiscView } from '../basket';
 import type { PutterCharacter } from '../human';
-import { DISCS, PuttSimulation, solvePutt, type DiscState, type Surface } from '../physics';
+import { CHAIN_TARGET, DISCS, PuttSimulation, solvePutt, type DiscState, type Surface } from '../physics';
 import { COURSES, type CourseId } from '../world/courses';
 import { pointOnFloor, RoomPlacer } from './ar';
 import { aimRay, Hands, pulse, showBeam, type HandInput } from './hands';
+import { Horse, HORSE_DISTANCES } from './challenges';
 import { Menu, type MenuRow } from './menu';
 import { createMode, meters, MODES, roundDistance, type GameMode } from './modes';
 import { Label } from './panel';
 import { Scoreboard } from './scoreboard';
+import { describeThrow, SHOTS, type ThrowInfo } from './shots';
 import { clampPower, loadSettings, markShown, readRecord, saveRecord, saveSettings, wasShown, type WindLevel } from './settings';
 
+const UP = new Vector3(0, 1, 0);
 const CHAIN_CENTER = new Vector3(0, 1.05, 0);
 const FLIGHTS = [
   { spec: DISCS.stable, name: 'Stabil' },
@@ -98,6 +101,7 @@ export class Game {
   private thrower: Thrower = 'player';
   private timer = 0;
   private releaseDistance = 0;
+  private throwInfo: ThrowInfo | undefined;
   private shownDistance = 0;
   private holder: HandInput | null = null;
   private held: Object3D | null = null;
@@ -155,7 +159,7 @@ export class Game {
   }
 
   get canThrow(): boolean {
-    return this.phase === 'ready' && !this.held && !this.menu.isOpen && !this.pointer;
+    return this.phase === 'ready' && this.mode.turn !== 'friend' && !this.held && !this.menu.isOpen && !this.pointer;
   }
 
   private get canOpenMenu(): boolean {
@@ -217,7 +221,7 @@ export class Game {
       place.sun.castShadow = true;
       place.sun.shadow.mapSize.set(1024, 1024);
       place.sun.shadow.bias = -0.002;
-      Object.assign(place.sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 16 });
+      Object.assign(place.sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 24 });
       place.sun.shadow.camera.updateProjectionMatrix();
     }
     this.simulation.surface = place.surface;
@@ -308,7 +312,7 @@ export class Game {
   }
 
   /** Startar ett kast. Används av händerna, musen på webbsidan och medspelaren. */
-  throwDisc(state: DiscState, thrower: Thrower): void {
+  throwDisc(state: DiscState, thrower: Thrower, side: HandInput['side'] = 'right'): void {
     const { audio } = this.parts;
     if (!this.place) return;
     this.park();
@@ -326,7 +330,10 @@ export class Game {
     this.place.scene.add(this.flying);
     this.thrower = thrower;
     this.releaseDistance = this.inRoom ? roundDistance(Math.hypot(this.head.x, this.head.z)) : this.mode.distance;
-    if (player) this.mode.release();
+    if (player) {
+      this.throwInfo = describeThrow(state, side, this.head.y);
+      this.mode.release();
+    }
     this.phase = 'flight';
     this.timer = 0;
     this.label.hide();
@@ -352,7 +359,12 @@ export class Game {
   }
 
   demonstrate(): void {
-    if (this.inRoom || !this.canThrow || this.parts.friend.action === 'putt') return;
+    // I HORSE puttar medspelaren bara när det är hans tur.
+    if (this.inRoom || !this.canThrow || this.mode.id === 'horse' || this.parts.friend.action === 'putt') return;
+    this.friendPutt();
+  }
+
+  private friendPutt(): void {
     this.park();
     this.removeBasketDiscs();
     this.friendDisc.visible = true;
@@ -401,7 +413,7 @@ export class Game {
         this.dropHeld();
         // Tiden kan ha tagit slut medan discen hölls.
         if (state && this.phase === 'ready') {
-          this.throwDisc(state, 'player');
+          this.throwDisc(state, 'player', input.side);
           pulse(input, 0.8, 30);
         }
       }
@@ -497,7 +509,23 @@ export class Game {
         })),
       });
     }
-    rows.push({ label: 'Spel', options: MODES.map(({ id, name }) => ({ text: name, selected: this.mode.id === id, action: () => this.setMode(id) })) });
+    const { mode } = this;
+    // Kastvalet tar tre rader, så de minst viktiga raderna får vänta.
+    const choosing = mode instanceof Horse && mode.choosing;
+    if (choosing) {
+      const pick = (change: Parameters<Horse['choose']>[0]) => () => {
+        const moved = change.distance !== undefined && change.distance !== mode.distance;
+        mode.choose(change);
+        this.changed();
+        if (moved && this.phase === 'ready') this.arrange();
+      };
+      rows.push({ label: 'Avstånd', options: HORSE_DISTANCES.map((d) => ({ text: `${d} m`, selected: mode.distance === d, action: pick({ distance: d }) })) });
+      for (const part of [SHOTS.slice(0, 4), SHOTS.slice(4)]) {
+        rows.push({ label: part[0]!.id === 'free' ? 'Kast' : '', options: part.map(({ id, name }) => ({ text: name, selected: mode.shot === id, action: pick({ shot: id }) })) });
+      }
+    }
+    const modes = MODES.filter(({ id }) => id !== 'horse' || !this.inRoom);
+    rows.push({ label: 'Spel', options: modes.map(({ id, name }) => ({ text: name, weight: 3 + name.length, selected: this.mode.id === id, action: () => this.setMode(id) })) });
     const index = Math.max(0, DISC_DESIGNS.findIndex(({ id }) => id === settings.design));
     const design = DISC_DESIGNS[index]!;
     const step = (by: number) => () => {
@@ -506,16 +534,16 @@ export class Game {
     };
     const swatch = `#${new Color(design.color).getHexString()}`;
     rows.push({ label: 'Disc', options: [{ text: '◀', action: step(-1) }, { text: design.name, weight: 5, swatch }, { text: '▶', action: step(1) }] });
-    rows.push({ label: 'Flykt', options: FLIGHTS.map(({ name }, i) => choose('flight', i, name)) });
+    if (!choosing) rows.push({ label: 'Flykt', options: FLIGHTS.map(({ name }, i) => choose('flight', i, name)) });
     const style = settings.basket || BASKET_STYLES[0]!.id;
-    rows.push({
+    if (!choosing) rows.push({
       label: 'Korg',
       options: BASKET_STYLES.map(({ id, name }) => ({
         text: name, weight: 3 + name.length, selected: id === style,
         action: () => { settings.basket = id; this.parts.basket.setStyle(id); this.changed(); },
       })),
     });
-    if (!this.inRoom) rows.push({ label: 'Vind', options: [choose('wind', 'av', 'Av'), choose('wind', 'lätt', 'Lätt'), choose('wind', 'hård', 'Hård')] });
+    if (!this.inRoom && !choosing) rows.push({ label: 'Vind', options: [choose('wind', 'av', 'Av'), choose('wind', 'lätt', 'Lätt'), choose('wind', 'hård', 'Hård')] });
     rows.push({ label: 'Hjälp', options: [choose('assist', 'av', 'Av'), choose('assist', 'lätt', 'Lätt')] });
     rows.push({
       label: 'Kraft',
@@ -573,7 +601,11 @@ export class Game {
     if (this.phase !== 'flight' || this.thrower !== 'friend') return;
     socket.getWorldPosition(position);
     this.friendDisc.visible = false;
-    this.throwDisc(solvePutt(position, DISCS.stable, this.wind), 'friend');
+    const miss = this.mode instanceof Horse && !this.mode.friendAims();
+    // En miss siktar på sidan av kedjorna eller strax för lågt.
+    if (miss) target.set(Math.random() < 0.5 ? -0.55 : 0.6, 0.85 + Math.random() * 0.3, 0);
+    else target.copy(CHAIN_TARGET);
+    this.throwDisc(solvePutt(position, DISCS.stable, this.wind, { target }), 'friend');
   }
 
   private decide(made: boolean): void {
@@ -583,12 +615,16 @@ export class Game {
     this.timer = 0;
     const player = this.thrower === 'player';
     if (player) {
-      this.headline = this.mode.register(made, this.releaseDistance);
+      this.headline = this.mode.register(made, this.releaseDistance, this.throwInfo);
       saveRecord(this.mode.id, this.place!.id, this.mode.record);
       if (made) for (const input of this.parts.hands.all) pulse(input, 0.35, 60);
       if (!this.inRoom) friend.play(made ? 'celebrate' : 'disappointed');
       this.friendDisc.visible = false;
       if (this.mode.rapid) this.phase = 'ready';
+    } else if (this.mode.turn === 'friend') {
+      this.headline = this.mode.register(made);
+      saveRecord(this.mode.id, this.place!.id, this.mode.record);
+      friend.play(made ? 'celebrate' : 'disappointed');
     }
     audio.ui(made ? (player && this.mode.streak >= 3 ? 'streak' : 'made') : 'missed');
     this.boardDirty = true;
@@ -644,6 +680,10 @@ export class Game {
     this.timer += dt;
     const { material } = this.fade;
     switch (this.phase) {
+      case 'ready':
+        // Ge spelaren tid att läsa tavlan innan medspelaren kastar.
+        if (this.mode.turn === 'friend' && !this.menu.isOpen && this.timer > 1.4) this.friendPutt();
+        break;
       case 'flight':
         // Skyddsnät om ett kast aldrig avgörs, till exempel långt utanför banan.
         if (this.timer > 14) this.decide(false);
@@ -651,7 +691,7 @@ export class Game {
       case 'result':
         if (this.timer < 1.6 || (this.simulation.status !== 'settled' && this.timer < 5)) break;
         this.park();
-        if (this.thrower === 'friend') {
+        if (this.thrower === 'friend' && !(this.mode instanceof Horse)) {
           this.friendDisc.visible = true;
           this.phase = 'ready';
         } else if (this.mode.finished) {
@@ -676,6 +716,7 @@ export class Game {
         if (this.timer < FADE_TIME) break;
         this.fade.visible = false;
         this.phase = 'ready';
+        this.timer = 0;
         break;
     }
   }
@@ -695,14 +736,15 @@ export class Game {
     this.newWind();
     if (this.inRoom) return;
     const z = this.mode.distance;
-    rig.position.set(0, 0, z);
-    rig.rotation.set(0, 0, 0);
-    friend.group.position.set(-1.7, 0, z + 0.2);
+    const angle = ((this.mode.angle ?? 0) * Math.PI) / 180;
+    rig.position.set(0, 0, z).applyAxisAngle(UP, angle);
+    rig.rotation.set(0, angle, 0);
+    friend.group.position.set(-1.7, 0, z + 0.2).applyAxisAngle(UP, angle);
     friend.group.rotation.y = Math.atan2(friend.group.position.x, friend.group.position.z);
     sun.target.position.copy(friend.group.position).y = 0.9;
     sun.position.set(...sunDirection).multiplyScalar(10).add(sun.target.position);
-    this.board.group.position.set(1.95, 0, z - 1.75);
-    this.board.group.rotation.y = -0.85;
+    this.board.group.position.set(1.95, 0, z - 1.75).applyAxisAngle(UP, angle);
+    this.board.group.rotation.y = angle - 0.85;
   }
 
   private newWind(): void {
@@ -786,10 +828,11 @@ export class Game {
       headline: this.headline,
       distance: meters(this.inRoom ? this.shownDistance : this.mode.distance),
       stats: this.mode.stats(),
-      hint: this.phase === 'finished' ? 'Tryck på greppet för en ny runda\nA/X: meny' : HINT,
+      hint: this.phase === 'finished' ? 'Tryck på greppet för en ny runda\nA/X: meny' : (this.mode.hint?.() ?? HINT),
+      rule: this.phase === 'finished' ? '' : (this.mode.hint?.().split('\n')[0] ?? ''),
       disc: this.spec.name,
       wind: this.wind.length(),
-      windAngle: Math.atan2(this.wind.x, -this.wind.z),
+      windAngle: Math.atan2(this.wind.x, -this.wind.z) + this.parts.rig.rotation.y,
       power: settings.power,
       fps: this.fps,
     });
@@ -797,7 +840,7 @@ export class Game {
 
   /** Discens läge och utgångspunkt för ett kast med musen på webbsidan. */
   mouseOrigin(): Vector3 {
-    return spare.set(0.15, 1.25, this.mode.distance - 0.5);
+    return spare.set(0.15, 1.25, this.mode.distance - 0.5).applyAxisAngle(UP, this.parts.rig.rotation.y);
   }
 }
 

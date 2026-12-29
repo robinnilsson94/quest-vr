@@ -36,7 +36,7 @@ export function parseSettings(text: string | null): Settings {
     allowed.includes(value as T) ? (value as T) : fallback;
   return {
     course: pick(raw.course, ['park', 'winter', 'coast'], DEFAULTS.course),
-    mode: pick(raw.mode, ['classic', 'ladder', 'timed'], DEFAULTS.mode),
+    mode: pick(raw.mode, ['classic', 'ladder', 'timed', 'stations', 'horse'], DEFAULTS.mode),
     wind: pick(raw.wind, ['av', 'lätt', 'hård'], DEFAULTS.wind),
     assist: pick(raw.assist, ['av', 'lätt'], DEFAULTS.assist),
     power: clampPower(typeof raw.power === 'number' && Number.isFinite(raw.power) ? raw.power : readNumber('quest-vr-kraft', 1)),

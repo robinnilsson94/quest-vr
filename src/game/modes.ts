@@ -1,10 +1,15 @@
+import { Horse, Stations } from './challenges';
+import type { ShotId, ThrowInfo } from './shots';
+
 /** Spellägenas regler, utan beroende av grafik. Avstånd i meter, tid i sekunder. */
-export type ModeId = 'classic' | 'ladder' | 'timed';
+export type ModeId = 'classic' | 'ladder' | 'timed' | 'stations' | 'horse';
 
 export const MODES: readonly { id: ModeId; name: string }[] = [
   { id: 'classic', name: 'Klassisk' },
   { id: 'ladder', name: 'Stegen' },
   { id: 'timed', name: 'Tidspress' },
+  { id: 'stations', name: 'Stationer' },
+  { id: 'horse', name: 'HORSE' },
 ];
 
 export interface Stat {
@@ -16,6 +21,12 @@ export interface GameMode {
   readonly id: ModeId;
   /** Avståndet som nästa kast ska göras från. I rummet är det bara ett mål. */
   readonly distance: number;
+  /** Grader runt korgen från den vanliga puttplatsen. */
+  readonly angle?: number;
+  /** Krav på hur nästa kast ska göras. */
+  readonly shot?: ShotId;
+  /** Vems tur det är. Utan värde är det alltid spelarens. */
+  readonly turn?: 'player' | 'friend';
   readonly finished: boolean;
   /** Satta i rad. */
   readonly streak: number;
@@ -26,10 +37,12 @@ export interface GameMode {
   /** Anropas när en disc släpps. */
   release(): void;
   /** `from` är det verkliga avståndet i rummet. Returnerar tavlans rubrik. */
-  register(made: boolean, from?: number): string;
+  register(made: boolean, from?: number, info?: ThrowInfo): string;
   /** Klockan. Sant om visningen har ändrats. */
   tick(dt: number, discInAir: boolean): boolean;
   stats(): readonly Stat[];
+  /** Text längst ned på tavlan i stället för kontrollhjälpen. */
+  hint?(): string;
   summary(): string;
   restart(): void;
 }
@@ -239,5 +252,8 @@ export class Timed implements GameMode {
 
 export function createMode(id: ModeId, record: number, room: boolean): GameMode {
   if (id === 'ladder') return new Ladder(record, room ? ROOM_LADDER : LADDER);
+  if (id === 'stations') return new Stations(record, room);
+  // HORSE spelas mot medspelaren, som bara finns på banorna.
+  if (id === 'horse' && !room) return new Horse(record);
   return id === 'timed' ? new Timed(record) : new Classic(record);
 }

@@ -4,18 +4,25 @@ Ett puttingspel i WebXR för Meta Quest, byggt med TypeScript, Three.js och Vite
 
 ## Spela
 
+**Spela på bana** (VR): Skogsparken, Vinterkväll eller Skärgården. **Spela i vardagsrummet** (AR): korgen ställs på ditt eget golv.
+
 | Kontroll | Gör |
 | --- | --- |
-| Håll in greppet eller avtryckaren | Tar fram en disc i handen |
-| Svinga och släpp | Kastar. Fart, riktning och lutning kommer från handen |
-| A / X | Hjälp av eller lätt |
-| B / Y | Medspelaren visar en putt |
-| Spak i sidled | Byter disc: stabil, understabil, överstabil |
-| Spak upp / ned | Kraft, 60–180 % |
+| Håll in greppet eller avtryckaren, svinga, släpp | Kastar |
+| A / X | Öppnar menyn. Peka och välj med avtryckaren |
+| B / Y på bana | Medspelaren visar en putt |
+| B / Y i rummet | Håll in, peka på golvet och släpp: flyttar korgen |
+| Spak i sidled / upp och ned | Flygegenskap / kraft |
 
-En runda är 20 puttar från 5 m. Sätter du får du avståndet i poäng och backar en meter. Missar du går du fram en meter.
+| Spel | Regler |
+| --- | --- |
+| Klassisk | 20 puttar. Satt putt ger avståndet i poäng och en meter bakåt, miss en meter framåt |
+| Stegen | Sätt varje avstånd innan du får gå vidare, på så få kast som möjligt |
+| Tidspress | Så många satta som möjligt på 60 sekunder |
+| Stationer | Tio stationer med krav, som vänster hand, anhyzer eller på knä. Tre försök per station |
+| HORSE | Mot medspelaren Kim, bara på bana. Välj avstånd och kast, den som inte gör om det får en bokstav |
 
-Utan headset: dra uppåt över bilden och släpp. Tangenterna `b`, `h` och `d` motsvarar B, A och spaken i sidled.
+Utan headset: dra uppåt över bilden och släpp.
 
 `?q=low` ger enklare gräs och skuggor, `?q=high` tvingar full kvalitet. Quest 2 får låg kvalitet automatiskt.
 

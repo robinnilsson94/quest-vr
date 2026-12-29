@@ -10,6 +10,8 @@ export interface BoardInfo {
   distance: string;
   stats: readonly Stat[];
   hint: string;
+  /** Krav på kastet, visas i rummet i stället för de mindre siffrorna. */
+  rule: string;
   disc: string;
   wind: number;
   /** Vindens riktning på tavlan: 0 = med spelaren mot korgen, positivt åt höger. */
@@ -78,6 +80,7 @@ export class Scoreboard {
     this.text(info.headline, 40, 120, 104, '#ffd24a', 700, WIDTH - 80);
     this.stat('Avstånd', info.distance, 40, 240, 76, 170, 560);
     info.stats.slice(0, 1).forEach(({ label, value }) => this.stat(label, value, 600, 240, 76, 170, 390));
+    if (info.rule) return this.text(info.rule, 40, 580, 76, '#ffffff', 600, WIDTH - 80);
     info.stats.slice(1).forEach(({ label, value }, i) => this.text(`${label} ${value}`, 40 + i * 500, 580, 84, '#ffffff', 600, 460));
   }
 
