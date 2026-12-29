@@ -5,6 +5,7 @@ import { createRoom, ROOM_LIGHT } from './game/ar';
 import { Game, type Place } from './game/game';
 import { Hands } from './game/hands';
 import { setupMouse } from './game/mouse';
+import { loadFonts } from './game/panel';
 import { saveSettings } from './game/settings';
 import { PlayerHand, PutterCharacter } from './human';
 import { COURSES, type Course, type CourseId, type CourseInfo } from './world/courses';
@@ -45,12 +46,13 @@ async function start(): Promise<void> {
 
   const quality = chooseQuality();
   const [basket, discs, friend, left, right] = await Promise.all([
-    BasketView.load(), DiscView.load(), PutterCharacter.load(), PlayerHand.load('left'), PlayerHand.load('right'),
+    BasketView.load(), DiscView.load(), PutterCharacter.load(), PlayerHand.load('left'), PlayerHand.load('right'), loadFonts(),
   ]);
   const audio = new GameAudio();
   const hands = new Hands(renderer, rig, left, right);
   const game = new Game({
     renderer, camera, rig, hands, basket, discs, friend, audio, shadows: quality === 'high', onCourse: (id) => choose(id),
+    onQuit: () => void renderer.xr.getSession()?.end().catch(showError),
   });
 
   /** Banan som ligger i minnet. I vardagsrummet är det ingen. */
@@ -199,6 +201,7 @@ function createPicker(choose: (id: CourseId) => void): void {
     input.name = 'course';
     input.value = id;
     input.addEventListener('change', () => choose(id));
+    label.style.backgroundImage = `url(${import.meta.env.BASE_URL}textures/menu-${id}.webp)`;
     label.append(input, name);
     picker.append(label);
   }

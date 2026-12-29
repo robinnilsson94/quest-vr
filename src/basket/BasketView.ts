@@ -83,9 +83,14 @@ export class BasketView {
     this.materials.setGlow(amount);
   }
 
+  /** En disc träffade kedjorna. Punkten är i korgens rymd, farten i m/s. */
+  hitChains({ x, y, z }: { x: number; y: number; z: number }, speed: number): void {
+    this.links.hit(x, y, z, speed);
+  }
+
   /** Anropas en gång per bildruta. Med kameran väljs detaljerade länkar på nära håll. */
-  update(chains: ChainSource, camera?: Camera): void {
-    this.links.update(chains);
+  update(chains: ChainSource, camera?: Camera, dt = 0): void {
+    this.links.update(chains, dt);
     if (camera) this.links.selectDetail(camera);
   }
 }

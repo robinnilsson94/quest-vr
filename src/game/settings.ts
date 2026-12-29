@@ -20,17 +20,18 @@ export interface Settings {
 }
 
 const KEY = 'quest-vr-val';
+const VERSION = 2;
 /** Farthjälp: discens fart mot handens. 1 är verklig fart. */
 export const POWERS = [1, 1.25, 1.5, 1.75, 2] as const;
 export const boost = (power: number): string => `${String(power).replace('.', ',')}×`;
 
 const DEFAULTS: Settings = {
-  course: 'park', mode: 'classic', wind: 'lätt', assist: 'lätt', power: 1, practice: 10, flight: 0, design: '', basket: '',
+  course: 'park', mode: 'classic', wind: 'av', assist: 'lätt', power: 1, practice: 10, flight: 0, design: '', basket: '',
 };
 
 /** Tål trasig eller gammal data: okända värden ersätts med standardvärdet. */
 export function parseSettings(text: string | null): Settings {
-  let raw: Partial<Record<keyof Settings, unknown>> = {};
+  let raw: Partial<Record<keyof Settings | 'version', unknown>> = {};
   try {
     raw = (JSON.parse(text ?? '{}') as typeof raw | null) ?? {};
   } catch {
@@ -41,7 +42,8 @@ export function parseSettings(text: string | null): Settings {
   return {
     course: pick(raw.course, ['park', 'winter', 'coast'], DEFAULTS.course),
     mode: pick(raw.mode, ['classic', 'practice', 'ladder', 'timed', 'stations', 'horse'], DEFAULTS.mode),
-    wind: pick(raw.wind, ['av', 'lätt', 'hård'], DEFAULTS.wind),
+    // Äldre sparade val hade vind som standard, så där vet vi inte om spelaren valt den själv.
+    wind: pick(raw.version === VERSION ? raw.wind : undefined, ['av', 'lätt', 'hård'], DEFAULTS.wind),
     assist: pick(raw.assist, ['av', 'lätt'], DEFAULTS.assist),
     power: POWERS.find((p) => p === raw.power) ?? DEFAULTS.power,
     practice: PRACTICE_DISTANCES.find((d) => d === raw.practice) ?? DEFAULTS.practice,
@@ -52,7 +54,7 @@ export function parseSettings(text: string | null): Settings {
 }
 
 export const loadSettings = (): Settings => parseSettings(read(KEY));
-export const saveSettings = (settings: Settings): void => write(KEY, JSON.stringify(settings));
+export const saveSettings = (settings: Settings): void => write(KEY, JSON.stringify({ ...settings, version: VERSION }));
 
 export function readRecord(mode: ModeId, place: string): number {
   const old = mode === 'classic' && place === 'park' ? readNumber('quest-vr-rekord', 0) : 0;

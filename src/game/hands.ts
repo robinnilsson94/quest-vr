@@ -131,7 +131,7 @@ function createBeam(): Beam {
   const dot = new Mesh(new SphereGeometry(0.009, 10, 8), material);
   const group = new Group();
   for (const mesh of [line, dot]) {
-    mesh.renderOrder = 901;
+    mesh.renderOrder = 1003;
     mesh.frustumCulled = false;
     group.add(mesh);
   }

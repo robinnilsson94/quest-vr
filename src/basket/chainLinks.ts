@@ -30,6 +30,9 @@ function linksFor(topRadius: number): number {
   return n % 2 === 1 ? n : n + 1;
 }
 
+/** Skakningen efter en träff: ett synligt darr ovanpå fysikens rörelse, störst där discen tog i. */
+const SHAKE = { amplitude: 0.024, fullSpeed: 9, decay: 2.4, rate: 62, wave: 9, max: 0.032, rest: 0.0006 };
+
 function random(seed: number): number {
   const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -46,6 +49,11 @@ export class ChainLinks {
   private readonly counts = new Uint16Array(COUNT);
   private readonly arc = new Float32Array(NODES);
   private readonly world = new Vector3();
+  /** Per slinga: utslag i meter, höjd längs slingan (0–1), tid sedan träffen och riktning i sidled. */
+  private readonly shake = new Float32Array(COUNT);
+  private readonly shakeAt = new Float32Array(COUNT);
+  private readonly shakeAge = new Float32Array(COUNT);
+  private readonly shakeSide = new Float32Array(COUNT);
 
   constructor(group: Group, near: BufferGeometry, far: BufferGeometry, material: Material) {
     const outer = linksFor(BASKET.outerTopRadius), inner = linksFor(BASKET.innerTopRadius);
@@ -88,7 +96,26 @@ export class ChainLinks {
     group.add(this.near, this.far);
   }
 
-  update(chains: ChainSource): void {
+  /** Sätter slingorna närmast träffpunkten (korgens rymd) i skakning. Fart i m/s. */
+  hit(x: number, y: number, z: number, speed: number): void {
+    const at = Math.min(0.92, Math.max(0.08, (BASKET.chainTop - y) / (BASKET.chainTop - BASKET.chainBottomY)));
+    const angle = Math.atan2(z, x);
+    const power = SHAKE.amplitude * Math.min(1.2, Math.sqrt(Math.max(0, speed) / SHAKE.fullSpeed));
+    for (let s = 0; s < COUNT; s++) {
+      const outer = s < BASKET.outerStrands;
+      const own = outer ? (s / BASKET.outerStrands) * Math.PI * 2 : ((s - BASKET.outerStrands + 0.25) / BASKET.innerStrands) * Math.PI * 2;
+      const apart = Math.abs(Math.atan2(Math.sin(own - angle), Math.cos(own - angle)));
+      const added = power * (outer ? 1 : 0.7) * Math.exp(-((apart / 0.75) ** 2));
+      const left = this.shake[s]! * Math.exp(-SHAKE.decay * this.shakeAge[s]!);
+      if (added < left || added < SHAKE.rest) continue;
+      this.shake[s] = Math.min(SHAKE.max, added + left * 0.4);
+      this.shakeAt[s] = at;
+      this.shakeAge[s] = 0;
+      this.shakeSide[s] = (random(s + 300) - 0.5) * 1.6;
+    }
+  }
+
+  update(chains: ChainSource, dt = 0): void {
     const { matrices: m, roll, arc } = this;
     let link = 0;
     for (let s = 0; s < COUNT; s++) {
@@ -106,6 +133,15 @@ export class ChainLinks {
       const rx = -p[2]! * inv, rz = p[0]! * inv;
       let ax = p[0]!, ay = p[1]!, az = p[2]!;
       let seg = 0;
+      const age = this.shakeAge[s]! += dt;
+      const swing = this.shake[s]! * Math.exp(-SHAKE.decay * age);
+      const shaking = swing > SHAKE.rest;
+      if (!shaking) this.shake[s] = 0;
+      // Darret börjar smalt vid träffpunkten och sprider sig längs slingan.
+      const spread = 1 / (0.2 + 0.5 * age);
+      const beat = age * SHAKE.rate * (0.88 + 0.24 * random(s + 400));
+      const side = this.shakeSide[s]!;
+      const ox = p[0]! * inv + rx * side, oz = p[2]! * inv + rz * side;
       for (let i = 1; i <= n; i++, link++) {
         const at = i * pitch;
         while (seg < NODES - 2 && arc[seg + 1]! < at) seg++;
@@ -113,9 +149,16 @@ export class ChainLinks {
         const t2 = t * t, t3 = t2 * t;
         const c0 = -0.5 * t3 + t2 - 0.5 * t, c1 = 1.5 * t3 - 2.5 * t2 + 1, c2 = -1.5 * t3 + 2 * t2 + 0.5 * t, c3 = 0.5 * t3 - 0.5 * t2;
         const k1 = seg * 3, k0 = seg > 0 ? k1 - 3 : k1, k2 = k1 + 3, k3 = seg < NODES - 2 ? k2 + 3 : k2;
-        const bx = c0 * p[k0]! + c1 * p[k1]! + c2 * p[k2]! + c3 * p[k3]!;
+        let bx = c0 * p[k0]! + c1 * p[k1]! + c2 * p[k2]! + c3 * p[k3]!;
         const by = c0 * p[k0 + 1]! + c1 * p[k1 + 1]! + c2 * p[k2 + 1]! + c3 * p[k3 + 1]!;
-        const bz = c0 * p[k0 + 2]! + c1 * p[k1 + 2]! + c2 * p[k2 + 2]! + c3 * p[k3 + 2]!;
+        let bz = c0 * p[k0 + 2]! + c1 * p[k1 + 2]! + c2 * p[k2 + 2]! + c3 * p[k3 + 2]!;
+
+        if (shaking && i < n) {
+          const along = i / n, off = along - this.shakeAt[s]!;
+          const d = swing * Math.exp(-((off * spread) ** 2)) * Math.min(1, 5 * along, 5 * (1 - along)) * Math.cos(beat - Math.abs(off) * SHAKE.wave);
+          bx += ox * d;
+          bz += oz * d;
+        }
 
         // y-axel längs kedjan, x och z vinkelrätt mot den.
         let yx = ax - bx, yy = ay - by, yz = az - bz;

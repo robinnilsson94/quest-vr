@@ -2,10 +2,12 @@ import { Group, Matrix4, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { DISCS, PuttSimulation } from '../physics';
 import { applyPlacement, facing, placeInFront, pointOnFloor, wallFrom } from './ar';
-import { buttonAt, layoutMenu } from './menu';
+import { layoutSections } from './menu';
 import { Classic, Ladder, LADDER, MIN_DISTANCE, PUTTS, ROOM_LADDER, Practice, Timed } from './modes';
 import { parseSettings } from './settings';
+import { buttonAt } from './surface';
 import { ThrowTracker } from './throwTracker';
+import { Tutorial } from './tutorial';
 
 const wind = new Vector3();
 
@@ -198,16 +200,63 @@ describe('val', () => {
     expect(parseSettings('null').mode).toBe('classic');
     expect(parseSettings('{"course":"mars","mode":"timed","power":9}')).toMatchObject({ course: 'park', mode: 'timed', power: 1 });
     expect(parseSettings('{"power":1.5,"practice":20}')).toMatchObject({ power: 1.5, practice: 20 });
+    // Vind var standard i första versionen, så gamla sparade val nollställs.
+    expect(parseSettings('{"wind":"hård"}').wind).toBe('av');
+    expect(parseSettings('{"wind":"hård","version":2}').wind).toBe('hård');
   });
 });
 
 describe('menyn', () => {
   it('träffar bara knappar med åtgärd', () => {
-    const buttons = layoutMenu([{ label: 'A', options: [{ text: '1', action: () => {} }, { text: '2' }] }]);
-    const [first, second] = buttons;
-    expect(buttonAt(buttons, first!.x + 5, first!.y + 5)).toBe(0);
-    expect(buttonAt(buttons, second!.x + 5, second!.y + 5)).toBe(-1);
-    expect(second!.x + second!.width).toBeLessThanOrEqual(1024);
+    const area = { y: 0, width: 100, height: 50, draw: () => {} };
+    const buttons = [{ ...area, x: 0, action: () => {} }, { ...area, x: 120 }];
+    expect(buttonAt(buttons, 5, 5)).toBe(0);
+    expect(buttonAt(buttons, 110, 5)).toBe(-1);
+    expect(buttonAt(buttons, 125, 5)).toBe(-1);
+  });
+
+  it('håller valen inom panelen utan överlapp, även med alla val för HORSE', () => {
+    const option = { text: 'x' };
+    const areas = layoutSections([
+      { kind: 'card', columns: 3, options: Array(6).fill(option) },
+      { kind: 'chip', label: 'Avstånd', options: Array(8).fill(option) },
+      { kind: 'chip', label: 'Kast', columns: 4, options: Array(8).fill(option) },
+    ]).flat();
+    for (const a of areas) {
+      expect(a.x + a.width).toBeLessThanOrEqual(1240.01);
+      expect(a.y + a.height).toBeLessThanOrEqual(740);
+      for (const b of areas) {
+        const apart = a === b || a.x + a.width < b.x || b.x + b.width < a.x || a.y + a.height < b.y || b.y + b.height < a.y;
+        expect(apart).toBe(true);
+      }
+    }
+  });
+});
+
+describe('genomgången', () => {
+  it('går från Kims putt till spelarens och ger råd vid miss', () => {
+    const guide = new Tutorial();
+    expect(guide.mayThrow).toBe(false);
+    expect(guide.next()).toBe(false);
+    expect(guide.turn).toBe('friend');
+    guide.register(true);
+    expect([guide.step, guide.turn, guide.mayThrow]).toEqual(['grab', 'player', true]);
+    expect(guide.holding(true)).toBe(true);
+    expect(guide.step).toBe('throw');
+    guide.miss = 'short';
+    guide.register(false);
+    expect(guide.speech().text).toContain('snabbare');
+    guide.register(true);
+    expect(guide.step).toBe('done');
+    expect(guide.next()).toBe(true);
+  });
+
+  it('släpper vidare efter tre missar', () => {
+    const guide = new Tutorial();
+    guide.next();
+    guide.register(true);
+    for (let i = 0; i < 3; i++) guide.register(false);
+    expect(guide.step).toBe('done');
   });
 });
 

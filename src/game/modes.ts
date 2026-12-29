@@ -4,13 +4,13 @@ import type { ShotId, ThrowInfo } from './shots';
 /** Spellägenas regler, utan beroende av grafik. Avstånd i meter, tid i sekunder. */
 export type ModeId = 'classic' | 'practice' | 'ladder' | 'timed' | 'stations' | 'horse';
 
-export const MODES: readonly { id: ModeId; name: string }[] = [
-  { id: 'classic', name: 'Klassisk' },
-  { id: 'practice', name: 'Träning' },
-  { id: 'ladder', name: 'Stegen' },
-  { id: 'timed', name: 'Tidspress' },
-  { id: 'stations', name: 'Stationer' },
-  { id: 'horse', name: 'HORSE' },
+export const MODES: readonly { id: ModeId; name: string; detail: string }[] = [
+  { id: 'classic', name: 'Klassisk', detail: '20 puttar. Satt putt? Backa en meter.' },
+  { id: 'practice', name: 'Träning', detail: 'Putta fritt från valt avstånd.' },
+  { id: 'ladder', name: 'Stegen', detail: 'Sätt den för att få gå vidare.' },
+  { id: 'timed', name: 'Tidspress', detail: 'Sätt så många du kan på en minut.' },
+  { id: 'stations', name: 'Stationer', detail: 'Vänsterhand, hyzer, knästående …' },
+  { id: 'horse', name: 'HORSE', detail: 'Utmana Kim och härma kasten.' },
 ];
 
 export interface Stat {
@@ -19,7 +19,7 @@ export interface Stat {
 }
 
 export interface GameMode {
-  readonly id: ModeId;
+  readonly id: ModeId | 'tutorial';
   /** Avståndet som nästa kast ska göras från. I rummet är det bara ett mål. */
   readonly distance: number;
   /** Grader runt korgen från den vanliga puttplatsen. */

@@ -9,7 +9,7 @@ Ett puttingspel i WebXR för Meta Quest, byggt med TypeScript, Three.js och Vite
 | Kontroll | Gör |
 | --- | --- |
 | Håll in greppet eller avtryckaren, svinga, släpp | Kastar |
-| A / X | Öppnar menyn. Peka och välj med avtryckaren |
+| A / X | Öppnar menyn. Peka och välj med avtryckaren. **Avsluta** lämnar VR |
 | B / Y på bana | Medspelaren visar en putt |
 | B / Y i rummet | Håll in, peka på golvet och släpp: flyttar korgen |
 | Spak i sidled | Flygegenskap |
@@ -24,6 +24,8 @@ Ett puttingspel i WebXR för Meta Quest, byggt med TypeScript, Three.js och Vite
 | HORSE | Mot medspelaren Kim, bara på bana. Välj avstånd och kast, den som inte gör om det får en bokstav |
 
 **Fart:** discen får samma fart som handen hade, 1×. Tavlan visar senaste kastets fart. Farthjälp i menyn förstärker upp till 2×. Sikthjälpen ändrar bara riktningen, aldrig farten.
+
+Första gången visar Kim hur det går till. Genomgången går att hoppa över och finns kvar under Inställningar.
 
 Utan headset: dra uppåt över bilden och släpp.
 
@@ -59,4 +61,4 @@ VR kräver ett headset och HTTPS (eller `localhost`).
 
 ## Licenser
 
-Alla assets är CC0 eller egengjorda. Källorna finns i `docs/licenses/`.
+Alla assets är CC0 eller egengjorda, utom typsnittet Barlow (SIL Open Font License). Källorna finns i `docs/licenses/`.

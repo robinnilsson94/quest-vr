@@ -66,7 +66,7 @@ interface HitStyle {
 }
 
 const HITS: Partial<Record<SimEventType, HitStyle>> = {
-  chain: { tiers: ['chain0', 'chain1', 'chain2'], medium: 3.2, hard: 8.5, full: 10, gain: 2.4 },
+  chain: { tiers: ['chain0', 'chain1', 'chain2'], medium: 3.2, hard: 8.5, full: 9, gain: 3.4 },
   cage: { tiers: ['cage0', 'cage1', 'cage2'], medium: 1.6, hard: 4, full: 5, gain: 1.5 },
   rim: { tiers: ['rim0', 'rim1', 'rim2'], medium: 2.2, hard: 6, full: 9, gain: 1.7 },
   band: { tiers: ['band0', 'band1', 'band2'], medium: 2.5, hard: 6.5, full: 9, gain: 1.9 },
@@ -86,6 +86,12 @@ const NO_CALL: readonly number[] = [];
 const VOICES = 10;
 const GRAINS = 14;
 const BIRD_VOICES = 2;
+/** Avstånd med full nivå (m). Kedjorna ska bära hela vägen till puttplatsen. */
+const NEAR = 2.5;
+const CHAIN_NEAR = 6;
+/** Så länge kedjorna får rassla efter en träff (s), varav sista delen tonar ut. */
+const RATTLE = 4.5;
+const RATTLE_FADE = 2;
 const STEAL_FADE = 0.012;
 /** Discen mot en vägg låter som mot golvet, fast svagare. */
 const WALL_GAIN = 0.7;
@@ -120,6 +126,7 @@ export class GameAudio {
   private nextBird = 0;
   private nextResume = 0;
   private lastMotion = 0;
+  private chainHit = -Infinity;
   private splashEnd = 0;
   private splashLevel = 0;
   private grainIndex = 0;
@@ -174,6 +181,7 @@ export class GameAudio {
     for (let i = 0; i < BIRD_VOICES; i++) this.birds.push(this.makeVoice());
     this.air = this.makeVoice();
     this.chainPanner = this.makePanner();
+    this.chainPanner.refDistance = CHAIN_NEAR;
     for (let i = 0; i < GRAINS; i++) {
       const gain = ctx.createGain();
       gain.connect(this.chainPanner);
@@ -246,6 +254,7 @@ export class GameAudio {
     let gain = style.gain * Math.min(1.1, (speed / style.full) ** 0.65);
     let name = style.tiers[level]!;
     if (event.type === 'chain') {
+      this.chainHit = now;
       // Ett pågående stänk har redan rasslet; svagare följdslag blir korta skrammel ovanpå.
       if (now < this.splashEnd && level < this.splashLevel) {
         name = speed > 1 ? 'many' : 'few';
@@ -261,23 +270,27 @@ export class GameAudio {
       this.play(this.grounds, table, position, gain * (wall ? WALL_GAIN : 1) * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, 0.3);
       return;
     }
-    this.play(this.sfx, SPRITES[name], position, gain * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, level === 2 ? 0.34 : 0.26);
+    this.play(this.sfx, SPRITES[name], position, gain * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, level === 2 ? 0.34 : 0.26, event.type === 'chain' ? CHAIN_NEAR : NEAR);
   }
 
-  /** Per bildruta med kedjornas rörelseenergi i joule (PuttSimulation.chainEnergy) och kedjornas mitt. */
+  /**
+   * Per bildruta med kedjornas rörelseenergi i joule (PuttSimulation.chainEnergy) och kedjornas mitt.
+   * Hörs bara efter att en disc har träffat kedjorna; att de svajar i vinden är tyst.
+   */
   chainMotion(energy: number, position: Point): void {
     const ctx = this.ctx;
     if (!ctx || !this.sfx || (ctx instanceof AudioContext && ctx.state !== 'running')) return;
     const now = ctx.currentTime;
     const dt = Math.min(0.05, now - this.lastMotion);
     this.lastMotion = now;
-    if (!(energy > 0.0012) || dt <= 0) return;
+    const left = RATTLE - (now - this.chainHit);
+    if (!(energy > 0.0012) || dt <= 0 || left <= 0) return;
     place(this.chainPanner, position);
     // Farten går som roten ur energin, och kollisionstakten som farten (PhISEM).
     const expected = Math.min(36, 45 * Math.sqrt(energy)) * dt;
     let count = Math.floor(expected);
     if (Math.random() < expected - count) count++;
-    const loud = Math.min(1.3, 1.7 * energy ** 0.3);
+    const loud = Math.min(2, 2.6 * energy ** 0.3) * Math.min(1, left / RATTLE_FADE);
     for (; count > 0; count--) {
       const r = Math.random();
       const name = energy > 0.12 && r < 0.5 ? 'many' : energy > 0.012 && r < 0.7 ? 'few' : 'link';
@@ -463,7 +476,7 @@ export class GameAudio {
     this.start(ctx, voice, this.calls, table, scratch, callGain * jitterDb(3), 0.98 + Math.random() * 0.04, 0.5, ctx.currentTime);
   }
 
-  private play(buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number): void {
+  private play(buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number, near = NEAR): void {
     const ctx = this.ctx!;
     const now = ctx.currentTime;
     let voice = this.voices[0]!;
@@ -480,6 +493,7 @@ export class GameAudio {
       voice.source.stop(now + STEAL_FADE);
       when = now + STEAL_FADE;
     }
+    voice.panner.refDistance = near;
     this.start(ctx, voice, buffer, table, position, gain, rate, send, when);
   }
 
@@ -541,7 +555,7 @@ export class GameAudio {
     const panner = this.ctx!.createPanner();
     panner.panningModel = 'HRTF';
     panner.distanceModel = 'inverse';
-    panner.refDistance = 2.5;
+    panner.refDistance = NEAR;
     panner.rolloffFactor = 0.8;
     panner.connect(this.dry);
     return panner;
