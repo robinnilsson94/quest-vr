@@ -3,6 +3,7 @@ import {
   RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, TextureLoader, Vector3, type BufferGeometry, type Camera, type Object3D, type Texture, type WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FIXED_BASKET, type BasketShape } from '../../physics/basketShapes';
 import type { Course } from '../courses';
 import type { WorldQuality } from '../index';
 import { IMPOSTOR_HEIGHT } from '../impostorHeights';
@@ -100,8 +101,17 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   // Skuggorna ritas en gång här; allt som kastar dem står stilla.
   pines.update({ sees: () => true } as unknown as ViewCone);
   const shade = castScenery(renderer, pines.group, foliage, [], high ? 2048 : 1024);
-  const basket = castBasket(renderer);
+  let basket = castBasket(renderer, FIXED_BASKET), basketShape = FIXED_BASKET;
   owned.add(shade).add(basket);
+  const setBasket = (shape: BasketShape): void => {
+    if (shape === basketShape) return;
+    basketShape = shape;
+    owned.delete(basket);
+    basket.dispose();
+    basket = castBasket(renderer, shape);
+    owned.add(basket);
+    uniforms.uBasketShadow.value = basket.texture;
+  };
   uniforms.uLight.value = shade.texture;
   uniforms.uBasketShadow.value = basket.texture;
 
@@ -141,7 +151,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   return {
     scene, sun, update, groundHeight,
     sunDirection: SUN,
-    bakedBasketShadow: true,
+    bakedBasketShadow: true, setBasket,
     exposure: 1,
     dispose: () => {
       scene.traverse((o) => {

@@ -5,6 +5,7 @@ import {
 import type { Ambience, GameAudio } from '../audio';
 import { BASKET_STYLES, DISC_DESIGNS, type BasketView, type DiscView } from '../basket';
 import type { PutterCharacter } from '../human';
+import type { BasketShape } from '../physics/basketShapes';
 import { CHAIN_TARGET, DISCS, PuttSimulation, solvePutt, type DiscState, type Surface } from '../physics';
 import { COURSES, type CourseId } from '../world/courses';
 import { pointOnFloor, RoomPlacer } from './ar';
@@ -50,6 +51,7 @@ export interface Place {
   sun: DirectionalLight;
   sunDirection: readonly [number, number, number];
   bakedBasketShadow: boolean;
+  setBasket(shape: BasketShape): void;
   exposure: number;
   surface: Surface;
   ambience: Ambience;
@@ -168,7 +170,7 @@ export class Game {
     friend.discSocket.add(this.friendDisc);
     friend.onRelease((socket) => this.friendThrow(socket));
 
-    if (this.settings.basket) basket.setStyle(this.settings.basket);
+    if (this.settings.basket) this.setBasket(this.settings.basket);
     this.simulation.onEvent((event) => {
       if (event.type === 'made' || event.type === 'missed') return this.decide(event.type === 'made');
       parts.audio.impact(event);
@@ -227,6 +229,14 @@ export class Game {
     });
   }
 
+  /** Korgens utseende, fysik och skugga på marken hör ihop. */
+  private setBasket(id: string): void {
+    const { basket } = this.parts;
+    basket.setStyle(id);
+    this.simulation.setBasket(basket.shape);
+    this.place?.setBasket(basket.shape);
+  }
+
   /** Flyttar korg, medspelare och tavla till en ny plats. Spelet börjar först vid `begin`. */
   enter(place: Place): void {
     const { basket, discs, friend, renderer, audio, shadows } = this.parts;
@@ -234,6 +244,7 @@ export class Game {
     this.place = place;
     const room = place.id === 'room';
     place.scene.add(basket.group, friend.group, this.board.group, this.shadow, this.placer.marker);
+    place.setBasket(basket.shape);
     renderer.toneMappingExposure = place.exposure;
     renderer.shadowMap.enabled = room || shadows;
     basket.shadow.visible = !room && !place.bakedBasketShadow;
@@ -647,7 +658,7 @@ export class Game {
       {
         kind: 'chip', label: 'Korg',
         options: BASKET_STYLES.map(({ id, name }) => ({
-          text: name, selected: id === style, action: () => { settings.basket = id; this.parts.basket.setStyle(id); this.changed(); },
+          text: name, selected: id === style, action: () => { settings.basket = id; this.setBasket(id); this.changed(); },
         })),
       },
     ];

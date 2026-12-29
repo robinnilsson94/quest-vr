@@ -65,7 +65,7 @@ async function start(): Promise<void> {
   const placeOf = ({ info, course }: { info: CourseInfo; course: Course }): Place => ({
     id: info.id, surface: info.surface, ambience: info.ambience, scene: course.scene, sun: course.sun,
     sunDirection: course.sunDirection, bakedBasketShadow: course.bakedBasketShadow, exposure: course.exposure,
-    groundHeight: course.groundHeight, update: course.update,
+    groundHeight: course.groundHeight, setBasket: course.setBasket, update: course.update,
   });
 
   const loadCourse = async (id: CourseId): Promise<void> => {
@@ -118,7 +118,7 @@ async function start(): Promise<void> {
     inRoom = true;
     room ??= {
       ...createRoom(renderer), id: 'room', sunDirection: ROOM_LIGHT.toArray(), bakedBasketShadow: false, exposure: 1,
-      surface: 'floor', ambience: 'none', groundHeight: () => 0, update: () => {},
+      surface: 'floor', ambience: 'none', groundHeight: () => 0, setBasket: () => {}, update: () => {},
     };
     game.enter(room);
     renderer.compile(room.scene, camera);

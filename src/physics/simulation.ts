@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { BASKET } from './basketDimensions';
+import { FIXED_BASKET, type BasketShape } from './basketShapes';
 import { CHAIN_RADIUS, ChainSystem } from './chains';
 import { RigidDisc } from './rigidDisc';
 import type { DiscSpec, DiscState, SimEvent, SimEventType, SimResult, SimStatus, Surface, Wall } from './types';
@@ -66,6 +67,8 @@ interface SegmentGroup {
   readonly minY: number;
   readonly maxY: number;
   readonly ring: number;
+  /** Hur långt från `ring` segmenten når, för sådant som inte är en ring. */
+  readonly spread?: number;
   readonly data: Float64Array;
 }
 
@@ -78,23 +81,40 @@ function ring(part: Part, radius: number, y: number, tube: number, count: number
   return { part, radius: tube, minY: y, maxY: y, ring: radius, data };
 }
 
-function uprights(): SegmentGroup {
-  const n = BASKET.cageUprights;
+function uprights(shape: BasketShape): SegmentGroup {
+  const n = shape.cageUprights, ring = shape.uprightRadius;
   const data = new Float64Array(n * 6);
   for (let i = 0; i < n; i++) {
-    const a = i / n * Math.PI * 2;
-    data.set([Math.cos(a) * BASKET.cageRadius, CAGE_BOTTOM, Math.sin(a) * BASKET.cageRadius, 0, BASKET.cageDepth, 0], i * 6);
+    const a = (i + shape.uprightPhase) / n * Math.PI * 2;
+    data.set([Math.cos(a) * ring, CAGE_BOTTOM, Math.sin(a) * ring, 0, BASKET.cageDepth, 0], i * 6);
   }
-  return { part: 'cage', radius: BASKET.cageWireRadius, minY: CAGE_BOTTOM, maxY: BASKET.rimHeight, ring: BASKET.cageRadius, data };
+  return { part: 'cage', radius: shape.cageWireRadius, minY: CAGE_BOTTOM, maxY: BASKET.rimHeight, ring, data };
 }
 
-const GROUPS: readonly SegmentGroup[] = [
-  ring('rim', BASKET.cageRadius, BASKET.rimHeight, BASKET.rimTubeRadius, 40),
-  uprights(),
-  ring('cage', BASKET.cageRadius, CAGE_BOTTOM, BASKET.cageWireRadius, 40),
-  ring('band', BASKET.bandRadius, BASKET.bandBottom, 0.004, 40),
-  ring('band', BASKET.bandRadius, BASKET.bandTop, 0.004, 40),
-];
+/** Fotens fyra snedstag, i korta bitar eftersom förkontrollen i collideBasket mäter till bitens mitt. */
+function braces(shape: BasketShape): SegmentGroup {
+  const pieces = 3, inner = BASKET.poleRadius, data = new Float64Array(4 * pieces * 6);
+  const dr = (shape.footRadius - inner) / pieces, dy = -shape.footHeight / pieces;
+  for (let i = 0; i < 4 * pieces; i++) {
+    const a = (Math.floor(i / pieces) + 0.5) / 4 * Math.PI * 2, k = i % pieces, r = inner + dr * k;
+    data.set([Math.cos(a) * r, shape.footHeight + dy * k, Math.sin(a) * r, Math.cos(a) * dr, dy, Math.sin(a) * dr], i * 6);
+  }
+  const ring = (inner + shape.footRadius) / 2;
+  return { part: 'pole', radius: 0.0045, minY: 0, maxY: shape.footHeight, ring, spread: shape.footRadius - ring, data };
+}
+
+function segments(shape: BasketShape): SegmentGroup[] {
+  const groups = [
+    ring('rim', BASKET.cageRadius, BASKET.rimHeight, shape.rimTubeRadius, 40),
+    uprights(shape),
+    ring('cage', BASKET.cageRadius, CAGE_BOTTOM, shape.cageWireRadius, 40),
+    ring('band', BASKET.bandRadius, shape.bandBottom, 0.004, 40),
+    ring('band', BASKET.bandRadius, shape.bandTop, 0.004, 40),
+  ];
+  if (shape.middleRingY) groups.push(ring('cage', BASKET.cageRadius, shape.middleRingY, shape.cageWireRadius, 40));
+  if (shape.footRadius) groups.push(ring('pole', shape.footRadius, shape.footTubeRadius, shape.footTubeRadius, 40), braces(shape));
+  return groups;
+}
 
 export class PuttSimulation {
   readonly wind = new Vector3();
@@ -104,7 +124,8 @@ export class PuttSimulation {
     orientation: new Quaternion(),
     angularVelocity: new Vector3(),
   };
-  readonly chains = new ChainSystem();
+  /** Byts när korgen byts; håll ingen egen referens. */
+  chains = new ChainSystem();
   /** Banans underlag. Kan bytas när som helst. */
   surface: Surface = 'grass';
   /**
@@ -115,6 +136,8 @@ export class PuttSimulation {
   status: SimStatus = 'idle';
   result: SimResult = 'none';
 
+  private shape = FIXED_BASKET;
+  private groups = segments(FIXED_BASKET);
   private disc: RigidDisc;
   private readonly listeners: ((event: SimEvent) => void)[] = [];
   private readonly events: Record<SimEventType, SimEvent>;
@@ -152,6 +175,14 @@ export class PuttSimulation {
   /** Discens totala energi (rörelse, rotation, läge) i joule. */
   get discEnergy(): number {
     return this.disc.energy();
+  }
+
+  /** Byter korgmodell. Görs mellan kast. */
+  setBasket(shape: BasketShape): void {
+    if (shape === this.shape) return;
+    this.shape = shape;
+    this.groups = segments(shape);
+    this.chains = new ChainSystem(shape);
   }
 
   setSpec(spec: DiscSpec): void {
@@ -291,9 +322,9 @@ export class PuttSimulation {
     const d = this.disc;
     const reach = d.radius + 0.01;
     const rho = Math.sqrt(d.px * d.px + d.pz * d.pz);
-    for (let g = 0; g < GROUPS.length; g++) {
-      const group = GROUPS[g]!;
-      if (d.py - reach > group.maxY || d.py + reach < group.minY || Math.abs(rho - group.ring) > reach + 0.003) continue;
+    for (let g = 0; g < this.groups.length; g++) {
+      const group = this.groups[g]!;
+      if (d.py - reach > group.maxY || d.py + reach < group.minY || Math.abs(rho - group.ring) > reach + 0.003 + (group.spread ?? 0)) continue;
       const s = group.data;
       for (let k = 0; k < s.length; k += 6) {
         // Billig förkontroll innan det exakta avståndet.
@@ -302,8 +333,8 @@ export class PuttSimulation {
         this.segment(group.part, group.radius, s[k]!, s[k + 1]!, s[k + 2]!, s[k + 3]!, s[k + 4]!, s[k + 5]!);
       }
     }
-    if (d.py - reach < BASKET.poleTop) {
-      const lo = Math.max(0, d.py - 0.13), hi = Math.min(BASKET.poleTop, d.py + 0.13);
+    if (d.py - reach < this.shape.poleTop) {
+      const lo = Math.max(0, d.py - 0.13), hi = Math.min(this.shape.poleTop, d.py + 0.13);
       this.segment('pole', BASKET.poleRadius, 0, lo, 0, 0, hi - lo, 0);
     }
     this.plate('cage', CAGE_BOTTOM, BASKET.cageRadius);
@@ -349,7 +380,7 @@ export class PuttSimulation {
   /** Bandets släta yta, som tangentplan i discens riktning. Kanterna är egna ringar. */
   private band(): void {
     const d = this.disc;
-    if (d.py - d.radius > BASKET.bandTop || d.py + d.radius < BASKET.bandBottom) return;
+    if (d.py - d.radius > this.shape.bandTop || d.py + d.radius < this.shape.bandBottom) return;
     const rho = Math.sqrt(d.px * d.px + d.pz * d.pz);
     if (rho < 1e-6 || Math.abs(rho - BASKET.bandRadius) > d.radius + 0.01) return;
     const side = rho > BASKET.bandRadius ? 1 : -1;
@@ -362,7 +393,7 @@ export class PuttSimulation {
     const x = d.px + ex + d.nx * cap - ux * d.edge;
     const y = d.py + ey + d.ny * cap;
     const z = d.pz + ez + d.nz * cap - uz * d.edge;
-    if (y < BASKET.bandBottom || y > BASKET.bandTop) return;
+    if (y < this.shape.bandBottom || y > this.shape.bandTop) return;
     const depth = (BASKET.bandRadius - Math.sqrt(x * x + z * z)) * side;
     if (depth > 0 && depth < 0.05) this.contact('band', x, y, z, ux, 0, uz, depth);
   }

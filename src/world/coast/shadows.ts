@@ -5,6 +5,7 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bakeMap, offscreen } from '../offscreen';
 import { BASKET } from '../../physics/basketDimensions';
+import type { BasketShape } from '../../physics/basketShapes';
 import { SHADOW_HALF, SUN } from './shading';
 
 /** Korgskuggans ruta på marken: längs solen (0..LENGTH) och tvärs. */
@@ -93,7 +94,7 @@ export function castScenery(renderer: WebGLRenderer, trees: Object3D, foliage: T
 }
 
 /** Korgens egen skugga med samma mått som fysiken. */
-export function castBasket(renderer: WebGLRenderer): WebGLRenderTarget {
+export function castBasket(renderer: WebGLRenderer, shape: BasketShape): WebGLRenderTarget {
   const up = new Vector3(0, 1, 0), parts: BufferGeometry[] = [];
   const bar = (a: Vector3, b: Vector3, r: number) => {
     const g = new CylinderGeometry(r, r, a.distanceTo(b), 6);
@@ -103,18 +104,27 @@ export function castBasket(renderer: WebGLRenderer): WebGLRenderTarget {
   const ring = (r: number, y: number, t: number) => parts.push(new TorusGeometry(r, t, 6, 64).rotateX(Math.PI / 2).translate(0, y, 0));
   const V = (r: number, a: number, y: number) => new Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
   const bottom = BASKET.rimHeight - BASKET.cageDepth;
-  bar(new Vector3(), new Vector3(0, BASKET.poleTop, 0), BASKET.poleRadius);
-  ring(BASKET.cageRadius, BASKET.rimHeight, BASKET.rimTubeRadius);
-  ring(BASKET.cageRadius, bottom, BASKET.cageWireRadius);
-  for (let i = 0; i < BASKET.cageUprights; i++) {
-    const a = (i / BASKET.cageUprights) * Math.PI * 2;
-    bar(V(BASKET.cageRadius, a, bottom), V(BASKET.cageRadius, a, BASKET.rimHeight), BASKET.cageWireRadius);
-    bar(V(0.03, a, bottom), V(BASKET.cageRadius, a, bottom), BASKET.cageWireRadius * 0.8);
+  bar(new Vector3(), new Vector3(0, shape.poleTop, 0), BASKET.poleRadius);
+  ring(BASKET.cageRadius, BASKET.rimHeight, shape.rimTubeRadius);
+  ring(BASKET.cageRadius, bottom, shape.cageWireRadius);
+  for (let i = 0; i < shape.cageUprights; i++) {
+    const a = ((i + shape.uprightPhase) / shape.cageUprights) * Math.PI * 2;
+    bar(V(BASKET.cageRadius, a, bottom), V(BASKET.cageRadius, a, BASKET.rimHeight), shape.cageWireRadius);
+    bar(V(0.03, a, bottom), V(BASKET.cageRadius, a, bottom), shape.cageWireRadius * 0.8);
   }
-  parts.push(new CylinderGeometry(BASKET.bandRadius, BASKET.bandRadius, BASKET.bandTop - BASKET.bandBottom, 48, 1, true).translate(0, (BASKET.bandTop + BASKET.bandBottom) / 2, 0));
+  if (shape.middleRingY) for (const [r, y] of [[1, shape.middleRingY], [0.83, bottom], [0.47, bottom]] as const) ring(BASKET.cageRadius * r, y, 0.0045);
+  if (shape.footRadius) {
+    ring(shape.footRadius, shape.footTubeRadius, shape.footTubeRadius);
+    for (let i = 0; i < 4; i++) {
+      const a = ((i + 0.5) / 4) * Math.PI * 2, end = V(shape.footRadius, a, 0.01);
+      bar(V(0.02, a, 0.02), end, 0.0055);
+      bar(V(0.02, a, shape.footHeight), end, 0.0045);
+    }
+  }
+  parts.push(new CylinderGeometry(BASKET.bandRadius, BASKET.bandRadius, shape.bandTop - shape.bandBottom, 48, 1, true).translate(0, (shape.bandTop + shape.bandBottom) / 2, 0));
   for (const [n, r, k] of [[BASKET.outerStrands, BASKET.outerTopRadius, 1], [BASKET.innerStrands, BASKET.innerTopRadius, 1.1]] as const) {
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2, A = V(r, a, BASKET.chainTop), B = V(BASKET.chainBottomRadius, a, BASKET.chainBottomY);
+      const a = (i / n) * Math.PI * 2, A = V(r, a, shape.chainTop), B = V(BASKET.chainBottomRadius, a, BASKET.chainBottomY);
       const mid = A.clone().lerp(B, 0.5);
       mid.set(mid.x * k, mid.y - 0.05, mid.z * k);
       bar(A, mid, 0.004);

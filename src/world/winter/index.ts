@@ -38,11 +38,12 @@ async function geometries(name: string): Promise<Map<string, BufferGeometry>> {
 
 export async function create(renderer: WebGLRenderer, options: { quality: WorldQuality }): Promise<Course> {
   const high = options.quality === 'high';
-  const [snow, light, tracks, basketShadow, twigs, foliage, bark, under, rock, wood, treeGeo, rockGeo] = await Promise.all([
+  const [snow, light, tracks, basketShadow, portableShadow, twigs, foliage, bark, under, rock, wood, treeGeo, rockGeo] = await Promise.all([
     texture('winter-snow.webp', { repeat: true, anisotropy: high ? 8 : 4 }),
     texture('winter-light.webp'),
     texture('winter-tracks.webp', { anisotropy: 4 }),
     texture('winter-basket-shadow.webp', { anisotropy: 2 }),
+    texture('winter-basket-shadow-portable.webp', { anisotropy: 2 }),
     texture('winter-twigs.webp', { srgb: true, anisotropy: 2 }),
     texture('world-foliage.webp', { srgb: true, anisotropy: 2 }),
     texture('world-bark.webp', { srgb: true, repeat: true }),
@@ -102,7 +103,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   };
 
   // Ladda upp texturer och kompilera innan första bilden.
-  for (const t of [snow, light, tracks, basketShadow, twigs, foliage, bark, under, rock, wood]) renderer.initTexture(t);
+  for (const t of [snow, light, tracks, basketShadow, portableShadow, twigs, foliage, bark, under, rock, wood]) renderer.initTexture(t);
   const probe = new PerspectiveCamera(90, 1, 0.1, 400);
   probe.position.set(0, 1.65, 5);
   update(0, new Vector3(), probe);
@@ -112,11 +113,12 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
     scene, sun, update, groundHeight,
     sunDirection: [towards.x, towards.y, towards.z],
     bakedBasketShadow: true,
+    setBasket: ({ id }) => void (uniforms.uBasketShadow.value = id === 'portabel' ? portableShadow : basketShadow),
     exposure: 1.25,
     dispose() {
       disposeTree(scene);
       for (const g of [...treeGeo.values(), ...rockGeo.values()]) g.dispose();
-      for (const t of [snow, light, tracks, basketShadow, twigs, foliage, bark, under, rock, wood]) t.dispose();
+      for (const t of [snow, light, tracks, basketShadow, portableShadow, twigs, foliage, bark, under, rock, wood]) t.dispose();
       scene.traverse((o) => {
         if (o.name === 'stjärnor') {
           const p = o as unknown as Mesh;

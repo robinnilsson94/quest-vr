@@ -3,6 +3,7 @@ import {
   PMREMGenerator, RepeatWrapping, RGBAFormat, Scene, SRGBColorSpace, Texture, TextureLoader, Vector3,
   type BufferGeometry, type Camera, type WebGLRenderer,
 } from 'three';
+import type { BasketShape } from '../physics/basketShapes';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { Grass } from './grass';
@@ -24,6 +25,8 @@ export interface World {
   /** Solen. Kastar ingen realtidsskugga förrän huvudtråden slår på castShadow; marken tar emot. */
   sun: DirectionalLight;
   update(time: number, wind: Vector3, camera: Camera): void;
+  /** Byter korgens inbakade skugga. */
+  setBasket(shape: BasketShape): void;
   /** Frigör det som inte syns i scenens material: markens texturer, bakade kartor och omgivningen. */
   dispose(): void;
 }
@@ -58,7 +61,7 @@ const flat = (r: number, g: number, b: number): Texture => {
 /** `baked: false` används bara av bakverktyget, innan ljuskarta och omgivning finns. */
 export async function createWorld(renderer: WebGLRenderer, options: { quality?: WorldQuality; baked?: boolean } = {}): Promise<World> {
   const { quality = 'high', baked = true } = options;
-  const [grass, grassNormal, forest, path, sky, light, basketShadow, foliage, bark, impostors, under, rock, wood, treeGeo, rockGeo, env] = await Promise.all([
+  const [grass, grassNormal, forest, path, sky, light, basketShadow, portableShadow, foliage, bark, impostors, under, rock, wood, treeGeo, rockGeo, env] = await Promise.all([
     texture('world-grass.webp', { repeat: true, anisotropy: quality === 'high' ? 8 : 4 }),
     texture('world-grass-n.webp', { repeat: true, srgb: false, anisotropy: 2 }),
     texture('world-forest.webp', { repeat: true, anisotropy: 2 }),
@@ -66,6 +69,7 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
     texture('world-sky.webp', { repeat: true, srgb: false }),
     baked ? texture('world-light.webp', { srgb: false, flipY: false }) : flat(255, 255, 0),
     baked ? texture('world-basket-shadow.webp', { srgb: false, flipY: false }) : flat(255, 255, 255),
+    baked ? texture('world-basket-shadow-portable.webp', { srgb: false, flipY: false }) : flat(255, 255, 255),
     texture('world-foliage.webp', { flipY: false, anisotropy: 2 }),
     texture('world-bark.webp', { repeat: true, flipY: false }),
     texture('world-impostors.webp', {}),
@@ -87,7 +91,7 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
   sun.position.set(...SUN_DIRECTION).multiplyScalar(20);
   scene.add(sun, sun.target);
 
-  const owned: { dispose(): void }[] = [grass, grassNormal, forest, path, sky, light, basketShadow, foliage, bark, impostors, under, rock, wood];
+  const owned: { dispose(): void }[] = [grass, grassNormal, forest, path, sky, light, basketShadow, portableShadow, foliage, bark, impostors, under, rock, wood];
   const tint = bakeTint(renderer);
   const grassTint = bakeGrassTint(renderer);
   owned.push(tint, grassTint);
@@ -130,13 +134,14 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
   };
 
   // Ladda upp texturer och kompilera innan första bilden, så att starten inte hackar i headsetet.
-  for (const t of [grass, grassNormal, forest, path, sky, light, foliage, bark, impostors, under]) renderer.initTexture(t);
+  for (const t of [grass, grassNormal, forest, path, sky, light, basketShadow, portableShadow, foliage, bark, impostors, under]) renderer.initTexture(t);
   const probe = new PerspectiveCamera(90, 1, 0.1, 400);
   probe.position.set(0, 1.65, 5);
   update(0, new Vector3(), probe);
   await renderer.compileAsync(scene, probe);
   return {
     scene, sun, update,
+    setBasket: ({ id }) => void (shared.uBasketShadow.value = id === 'portabel' ? portableShadow : basketShadow),
     dispose: () => {
       for (const o of owned) o.dispose();
       owned.length = 0;

@@ -11,6 +11,7 @@ import {
   type Material,
 } from 'three';
 import { BASKET } from '../physics/basketDimensions';
+import type { BasketShape } from '../physics/basketShapes';
 
 /** Den del av fysikens ChainSystem som vyn behöver: yttre slingor först, xyz per nod, nod 0 i hållaren. */
 export interface ChainSource {
@@ -24,8 +25,8 @@ const NEAR_IN = 1.4;
 const NEAR_OUT = 1.6;
 
 /** Udda antal, så att både första och sista länken griper runt sin ring. */
-function linksFor(topRadius: number): number {
-  const length = Math.hypot(topRadius - BASKET.chainBottomRadius, BASKET.chainTop - BASKET.chainBottomY) * BASKET.chainSlack;
+function linksFor(topRadius: number, { chainTop, chainSlack }: BasketShape): number {
+  const length = Math.hypot(topRadius - BASKET.chainBottomRadius, chainTop - BASKET.chainBottomY) * chainSlack;
   const n = Math.round(length / BASKET.linkPitch);
   return n % 2 === 1 ? n : n + 1;
 }
@@ -61,8 +62,8 @@ export class ChainLinks {
   private readonly shakeSide = new Float32Array(COUNT);
   private wasShaking = false;
 
-  constructor(group: Group, near: BufferGeometry, far: BufferGeometry, material: Material) {
-    const outer = linksFor(BASKET.outerTopRadius), inner = linksFor(BASKET.innerTopRadius);
+  constructor(group: Group, near: BufferGeometry, far: BufferGeometry, material: Material, shape: BasketShape) {
+    const outer = linksFor(BASKET.outerTopRadius, shape), inner = linksFor(BASKET.innerTopRadius, shape);
     this.total = outer * BASKET.outerStrands + inner * BASKET.innerStrands;
     this.near = new InstancedMesh(near, material, this.total);
     this.far = new InstancedMesh(far, material, this.total);

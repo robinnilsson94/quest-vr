@@ -1,6 +1,7 @@
 import type { Vector3 } from 'three';
 import { AIR_DENSITY } from './aero';
 import { BASKET } from './basketDimensions';
+import { FIXED_BASKET, type BasketShape } from './basketShapes';
 import { GRAVITY } from './rigidDisc';
 
 export interface ChainStrand {
@@ -50,7 +51,7 @@ export class ChainSystem {
   private readonly direction = new Uint8Array(COUNT);
   private time = 0;
 
-  constructor() {
+  constructor({ chainTop, chainSlack }: Pick<BasketShape, 'chainTop' | 'chainSlack'> = FIXED_BASKET) {
     for (let s = 0; s < COUNT; s++) {
       const outer = s < BASKET.outerStrands;
       const angle = outer
@@ -63,10 +64,10 @@ export class ChainSystem {
         const r = top + (BASKET.chainBottomRadius - top) * t;
         const k = (s * N + i) * 3;
         this.x[k] = dx * r;
-        this.x[k + 1] = BASKET.chainTop + (BASKET.chainBottomY - BASKET.chainTop) * t;
+        this.x[k + 1] = chainTop + (BASKET.chainBottomY - chainTop) * t;
         this.x[k + 2] = dz * r;
       }
-      const length = Math.hypot(top - BASKET.chainBottomRadius, BASKET.chainTop - BASKET.chainBottomY) * BASKET.chainSlack;
+      const length = Math.hypot(top - BASKET.chainBottomRadius, chainTop - BASKET.chainBottomY) * chainSlack;
       this.rest[s] = length / SEGMENTS;
       this.nodeMass[s] = length / SEGMENTS * MASS_PER_METER;
       for (let i = 1; i < SEGMENTS; i++) this.w[s * N + i] = 1 / this.nodeMass[s]!;

@@ -1,4 +1,5 @@
 import type { Camera, DirectionalLight, Scene, Vector3, WebGLRenderer } from 'three';
+import type { BasketShape } from '../physics/basketShapes';
 import type { WorldQuality } from './index';
 
 export type CourseId = 'park' | 'winter' | 'coast';
@@ -10,6 +11,8 @@ export interface Course {
   sunDirection: readonly [number, number, number];
   /** Sant om korgens skugga redan är inbakad i marken. */
   bakedBasketShadow: boolean;
+  /** Byter korgens inbakade skugga. */
+  setBasket(shape: BasketShape): void;
   exposure: number;
   groundHeight(x: number, z: number): number;
   update(time: number, wind: Vector3, camera: Camera): void;
