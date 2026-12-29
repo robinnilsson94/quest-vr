@@ -40,7 +40,7 @@ export function parseSettings(text: string | null): Settings {
   const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
     allowed.includes(value as T) ? (value as T) : fallback;
   return {
-    course: pick(raw.course, ['park', 'winter', 'coast'], DEFAULTS.course),
+    course: pick(raw.course, ['park', 'winter', 'coast', 'autumn', 'fell'], DEFAULTS.course),
     mode: pick(raw.mode, ['classic', 'practice', 'ladder', 'timed', 'stations', 'horse'], DEFAULTS.mode),
     // Äldre sparade val hade vind som standard, så där vet vi inte om spelaren valt den själv.
     wind: pick(raw.version === VERSION ? raw.wind : undefined, ['av', 'lätt', 'hård'], DEFAULTS.wind),

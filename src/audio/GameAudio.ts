@@ -4,7 +4,7 @@ import { AMBIENCE_LOOP, SPRITES } from './sprites';
 
 type SpriteName = keyof typeof SPRITES;
 type Point = { readonly x: number; readonly y: number; readonly z: number };
-export type Ambience = 'forest' | 'winter' | 'sea' | 'none';
+export type Ambience = 'forest' | 'winter' | 'sea' | 'autumn' | 'fell' | 'none';
 export type UiSound = 'grab' | 'release' | 'catch' | 'made' | 'missed' | 'streak';
 
 export interface GameAudioOptions {
@@ -43,6 +43,14 @@ const SCENERY: Readonly<Record<Exclude<Ambience, 'none'>, Scenery>> = {
   sea: {
     bed: 'sea.ogg', loop: SEA_LOOP, events: 'sea-events.ogg', calls: [SEA.gull],
     bedGain: 0.28, callGain: 1.7, rest: [14, 26], distance: 40, spread: 0, height: 14,
+  },
+  autumn: {
+    bed: 'ambience.ogg', loop: AMBIENCE_LOOP, events: 'forest-events.ogg', calls: [FOREST.tit, FOREST.robin],
+    bedGain: 0.12, callGain: 0.65, rest: [6, 14], distance: 18, spread: 6, height: 6,
+  },
+  fell: {
+    bed: 'winter.ogg', loop: WINTER_LOOP, events: 'forest-events.ogg', calls: [FOREST.robin],
+    bedGain: 0.12, callGain: 0.4, rest: [18, 30], distance: 34, spread: 0, height: 3,
   },
 };
 

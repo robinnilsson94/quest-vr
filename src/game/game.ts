@@ -38,7 +38,7 @@ const TIP_ROOM = 'Håll in greppet, svinga mot korgen, släpp\nHåll B/Y och pek
 const MENU_DIM = 0.55;
 /** Kims plats under genomgången: framför spelaren till vänster, så att både Kim och korgen syns. */
 const COACH = { x: -1.3, ahead: 2 } as const;
-const COURSE_DETAILS: Record<CourseId, string> = { park: 'Sommar i skogen', winter: 'Snö och lyktsken', coast: 'Klippor och hav' };
+const COURSE_DETAILS: Record<CourseId, string> = { park: 'Sommar i skogen', winter: 'Snö och lyktsken', coast: 'Klippor och hav', autumn: 'Höst vid klubbhuset', fell: 'Hed och höga berg' };
 
 type MenuTab = 'modes' | 'course' | 'gear' | 'settings' | 'quit';
 type Phase = 'ready' | 'flight' | 'result' | 'fadeOut' | 'fadeIn' | 'finished' | 'loading' | 'placing';
@@ -633,7 +633,7 @@ export class Game {
       }];
     }
     return [{
-      kind: 'picture',
+      kind: 'picture', columns: 3,
       options: COURSES.map(({ id, name }) => ({
         text: name, detail: COURSE_DETAILS[id], selected: this.place?.id === id, image: this.pictures.get(id)!,
         action: () => { if (this.place?.id !== id) this.parts.onCourse(id); },

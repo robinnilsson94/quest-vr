@@ -61,7 +61,7 @@ const ICONS = {
   quit: 'M14 4H5v16h9M10 12h11M17 8l4 4l-4 4',
 } as const;
 
-const HEIGHTS: Record<Section['kind'], number> = { card: 146, chip: 62, picture: 440, disc: 112, setting: 118 };
+const HEIGHTS: Record<Section['kind'], number> = { card: 146, chip: 62, picture: 214, disc: 112, setting: 118 };
 
 /** Placerar valen uppifrån och ned. Returnerar en yta per val, i samma ordning. */
 export function layoutSections(sections: readonly Section[]): Area[][] {
