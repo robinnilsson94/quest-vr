@@ -107,6 +107,8 @@ export class Game {
   private held: Object3D | null = null;
   private flying: Object3D | null = null;
   private pointer: HandInput | null = null;
+  /** Hand som greppade strax innan det gick att ta en disc, till exempel under toningen. */
+  private eager: HandInput | null = null;
   private headline = 'Välkommen!';
   private fps = 0;
   private boardDirty = true;
@@ -390,9 +392,12 @@ export class Game {
       if (input.stickX) this.nextDisc(input.stickX);
       if (input.stickY) this.changePower(input.stickY * 0.05);
 
+      if (input.released && this.eager === input) this.eager = null;
+      if (input.pressed && (this.phase === 'fadeIn' || this.phase === 'fadeOut' || this.phase === 'result')) this.eager = input;
       if (input.pressed && this.phase === 'finished') {
         this.newRound();
-      } else if (input.pressed && this.canThrow) {
+      } else if ((input.pressed || this.eager === input) && this.canThrow) {
+        this.eager = null;
         if (!this.mode.rapid) this.removeBasketDiscs();
         this.holder = input;
         this.held = this.createDisc();
@@ -430,6 +435,7 @@ export class Game {
   }
 
   private toggleMenu(): void {
+    this.eager = null;
     this.parts.audio.ui('grab');
     if (this.menu.isOpen) return this.closeMenu();
     this.cancelPointer();
