@@ -1,8 +1,9 @@
 import {
-  CylinderGeometry, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MaxEquation, CustomBlending, OneFactor, Matrix4, Mesh, OrthographicCamera, Quaternion, Scene,
+  CylinderGeometry, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MaxEquation, CustomBlending, OneFactor, Matrix4, Mesh, OrthographicCamera, Quaternion, RedFormat, Scene,
   ShaderMaterial, TorusGeometry, Vector3, Vector4, WebGLRenderTarget, type BufferGeometry, type Object3D, type Texture, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bakeMap, offscreen } from '../offscreen';
 import { BASKET } from '../../physics/basketDimensions';
 import { SHADOW_HALF, SUN } from './shading';
 
@@ -55,21 +56,29 @@ function material(tree: boolean, leaf: Texture | null, rect: Vector4, axis: [num
   });
 }
 
+/** Slår ihop låga (skarpa) och höga (mjuka) skuggor till en kanal, så att varje pixel läser en gång. */
+function merge(renderer: WebGLRenderer, source: WebGLRenderTarget, width: number, height: number, blur: string): WebGLRenderTarget {
+  const target = bakeMap(renderer, width, 'uniform sampler2D tMap;', `result = vec4(max(texture2D(tMap, uv).r, textureLod(tMap, uv, ${blur}).g), 0.0, 0.0, 1.0);`, { tMap: { value: source.texture } }, { format: RedFormat }, height);
+  source.dispose();
+  return target;
+}
+
 function render(renderer: WebGLRenderer, scene: Scene, width: number, height: number): WebGLRenderTarget {
   const target = new WebGLRenderTarget(width, height, { samples: 4, depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
-  const before = renderer.getRenderTarget(), alpha = renderer.getClearAlpha();
-  renderer.setRenderTarget(target);
-  renderer.setClearAlpha(0);
-  renderer.clear();
-  renderer.render(scene, new OrthographicCamera());
-  renderer.setRenderTarget(before);
+  const alpha = renderer.getClearAlpha();
+  offscreen(renderer, () => {
+    renderer.setRenderTarget(target);
+    renderer.setClearAlpha(0);
+    renderer.clear();
+    renderer.render(scene, new OrthographicCamera());
+  });
   renderer.setClearAlpha(alpha);
   scene.traverse((o) => { if (o instanceof Mesh) (o.material as ShaderMaterial).dispose(); });
   return target;
 }
 
 /** Trädens och husets skuggor, projicerade på planet y = 0. Ritas en gång vid laddning. */
-export function castScenery(renderer: WebGLRenderer, trees: Object3D, foliage: Texture, solids: BufferGeometry[]): WebGLRenderTarget {
+export function castScenery(renderer: WebGLRenderer, trees: Object3D, foliage: Texture, solids: BufferGeometry[], size: number): WebGLRenderTarget {
   const scene = new Scene(), rect = new Vector4(0, 0, 1 / SHADOW_HALF, 1 / SHADOW_HALF);
   const add = (g: BufferGeometry, m: ShaderMaterial) => {
     const mesh = new Mesh(g, m);
@@ -80,7 +89,7 @@ export function castScenery(renderer: WebGLRenderer, trees: Object3D, foliage: T
     if (o instanceof Mesh) add(o.geometry as BufferGeometry, material(true, o.name.endsWith('leaf') ? foliage : null, rect, [1, 0], 2));
   });
   for (const g of solids) add(g, material(false, null, rect, [1, 0], 2));
-  return render(renderer, scene, 2048, 2048);
+  return merge(renderer, render(renderer, scene, 2048, 2048), size, size, '2.6');
 }
 
 /** Korgens egen skugga med samma mått som fysiken. */
@@ -120,7 +129,7 @@ export function castBasket(renderer: WebGLRenderer): WebGLRenderTarget {
   const scene = new Scene(), mesh = new Mesh(geometry, material(false, null, rect, ax, 0.45));
   mesh.frustumCulled = false;
   scene.add(mesh);
-  const target = render(renderer, scene, 2048, 256);
+  const target = merge(renderer, render(renderer, scene, 2048, 256), 2048, 256, '3.5');
   geometry.dispose();
   return target;
 }
@@ -132,12 +141,12 @@ float sunVisible(vec3 p) {
   vec2 q = p.xz - vec2(${(SUN[0] / SUN[1]).toFixed(5)}, ${(SUN[2] / SUN[1]).toFixed(5)}) * p.y;
   vec2 uv = q / ${(2 * SHADOW_HALF).toFixed(1)} + 0.5;
   float inside = step(max(abs(q.x), abs(q.y)), ${(SHADOW_HALF - 0.5).toFixed(1)});
-  float s = max(texture2D(uLight, uv).r, textureLod(uLight, uv, 2.6).g) * inside;
+  float s = texture2D(uLight, uv).r * inside;
   vec2 ax = vec2(${(-SUN[0] / l).toFixed(5)}, ${(-SUN[2] / l).toFixed(5)});
   vec2 b = vec2(dot(q, ax) + ${BASKET_SHADOW.back.toFixed(2)}, dot(q, vec2(-ax.y, ax.x)));
   vec2 buv = vec2(b.x / ${BASKET_SHADOW.length.toFixed(2)}, b.y / ${(2 * BASKET_SHADOW.half).toFixed(2)} + 0.5);
   if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0) {
-    s = max(s, max(texture2D(uBasketShadow, buv).r, texture2D(uBasketShadow, buv, 1.6).g));
+    s = max(s, texture2D(uBasketShadow, buv).r);
   }
   return 1.0 - s;
 }

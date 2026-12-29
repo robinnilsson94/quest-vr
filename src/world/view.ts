@@ -20,7 +20,7 @@ export class ViewCone {
     this.x = e[12]!;
     this.z = e[14]!;
     forward.set(-e[8]!, -e[9]!, -e[10]!);
-    const h = Math.hypot(forward.x, forward.z);
+    const h = Math.sqrt(forward.x * forward.x + forward.z * forward.z);
     // Tittar man brant ned eller upp vidgas konen tills allt är med.
     const steep = Math.abs(forward.y);
     this.cos = steep > 0.94 ? -1 : Math.cos(((60 + 22 * steep) * Math.PI) / 180);
@@ -40,11 +40,12 @@ export class ViewCone {
 
   sees(x: number, z: number, radius: number): boolean {
     const px = x - this.x, pz = z - this.z;
-    const d = Math.hypot(px, pz);
-    if (d < radius + 1.8) return true;
+    // Math.hypot lägger ett tal på heapen per anrop; här körs det för varje ruta gräs.
+    const close = radius + 1.8;
+    if (px * px + pz * pz < close * close) return true;
     // Förskjut konens spets bakåt så att objekt med utsträckning inte försvinner i kanten.
     const back = radius * 1.3;
     const qx = px + this.dx * back, qz = pz + this.dz * back;
-    return qx * this.dx + qz * this.dz > this.cos * Math.hypot(qx, qz);
+    return qx * this.dx + qz * this.dz > this.cos * Math.sqrt(qx * qx + qz * qz);
   }
 }

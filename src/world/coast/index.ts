@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, Color, DirectionalLight, LinearMipmapLinearFilter, Mesh, MirroredRepeatWrapping, NoColorSpace, NoToneMapping, PerspectiveCamera, PMREMGenerator,
+  BufferAttribute, Color, DirectionalLight, LinearMipmapLinearFilter, Mesh, MirroredRepeatWrapping, NoColorSpace, PerspectiveCamera, PMREMGenerator,
   RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, TextureLoader, Vector3, type BufferGeometry, type Camera, type Object3D, type Texture, type WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -8,7 +8,8 @@ import type { WorldQuality } from '../index';
 import { IMPOSTOR_HEIGHT } from '../impostorHeights';
 import { NearTrees, createCards, type Card } from '../trees';
 import { ViewCone } from '../view';
-import { createGround } from './ground';
+import { offscreen } from '../offscreen';
+import { bakeForm, bakeMacro, bakeRock, createGround } from './ground';
 import { createHouse } from './house';
 import { groundHeight, inlandTrees, islandTrees, nearPines, type FarTree } from './layout';
 import { createJunipers, createPlants } from './plants';
@@ -54,6 +55,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
     owned.add(t);
     return t;
   };
+  const high = options.quality === 'high';
   const data = { srgb: false } as const;
   const [rock, rockNormal, macro, macroNormal, water, sky, plants, foliage, bark, impostors, wood, gltf] = await Promise.all([
     texture('coast-rock', { wrap: RepeatWrapping, anisotropy: 4 }),
@@ -70,6 +72,13 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
     new GLTFLoader().loadAsync(`${base}models/world-trees.glb`),
   ]);
   sky.wrapS = RepeatWrapping;
+  // Hällens kartor packas om en gång; därefter behövs inte originalen.
+  const packed = bakeRock(renderer, rock, rockNormal), masks = bakeMacro(renderer, macro, high ? 2048 : 1024), form = bakeForm(renderer, macro, macroNormal, high ? 2048 : 1024);
+  owned.add(packed).add(masks).add(form);
+  for (const t of [rockNormal, macro, macroNormal]) {
+    t.dispose();
+    owned.delete(t);
+  }
   uniforms.tSky.value = sky;
 
   const geometries = new Map<string, BufferGeometry>();
@@ -90,7 +99,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
 
   // Skuggorna ritas en gång här; allt som kastar dem står stilla.
   pines.update({ sees: () => true } as unknown as ViewCone);
-  const shade = castScenery(renderer, pines.group, foliage, []);
+  const shade = castScenery(renderer, pines.group, foliage, [], high ? 2048 : 1024);
   const basket = castBasket(renderer);
   owned.add(shade).add(basket);
   uniforms.uLight.value = shade.texture;
@@ -102,14 +111,12 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   sun.color.copy(uniforms.uSun.value).multiplyScalar(1 / uniforms.uSun.value.r);
   sun.intensity = (uniforms.uSun.value.r * Math.PI) / SUN_BOOST;
   sun.position.set(...SUN).multiplyScalar(20);
-  scene.add(sun, sun.target, createGround({ rock, rockNormal, macro, macroNormal }), createWater(water, macro), createSky(), house, pines.group, createPlants(plants), createJunipers(leaf.material), forest);
+  scene.add(sun, sun.target, createGround({ rock, packed: packed.texture, macro: masks.texture, form: form.texture }, options.quality), createWater(water, masks.texture), createSky(), house, pines.group, createPlants(plants, options.quality), createJunipers(leaf.material), forest);
 
   // Omgivningskartan görs av samma himmel, så att korgens stål speglar kvällsljuset.
-  const probeScene = new Scene(), dome = createSky(true), pmrem = new PMREMGenerator(renderer), tone = renderer.toneMapping;
+  const probeScene = new Scene(), dome = createSky(true), pmrem = new PMREMGenerator(renderer);
   probeScene.add(dome);
-  renderer.toneMapping = NoToneMapping;
-  const environment = pmrem.fromScene(probeScene, 0, 0.1, 10);
-  renderer.toneMapping = tone;
+  const environment = offscreen(renderer, () => pmrem.fromScene(probeScene, 0, 0.1, 10));
   owned.add(environment);
   scene.environment = environment.texture;
   pmrem.dispose();

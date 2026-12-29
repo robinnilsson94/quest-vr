@@ -11,3 +11,7 @@ Python: venv med bpy, numpy, scipy, pillow. Allt körs med en källmapp `dl/` (i
 
 Ljuskartan måste bakas om när något i `src/world/layout.ts`, träden eller korgens mått ändras.
 `bake.html?basket=1` ger `window.bake.shot(x, y, z, yaw, pitch, fov)` för testbilder.
+
+## Mätsida
+`perf.html` (via `vite`) lägger `window.perf` på sidan: `load(id, quality)`, `draw()`, `time()`, `memory()`, `spin(n)` och `drop()`.
+Den används för att jämföra bilder, leta minnesläckor mellan banbyten och mäta skräp per bildruta.

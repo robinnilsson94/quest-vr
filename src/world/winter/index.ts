@@ -7,12 +7,13 @@ import type { Course } from '../courses';
 import type { WorldQuality } from '../index';
 import { disposeTree } from '../park';
 import { ViewCone } from '../view';
-import { createGround } from './ground';
+import { offscreen } from '../offscreen';
+import { bakeLamps, bakeRelief, createGround } from './ground';
 import { LAMPS, groundHeight, lampPosition, winterTrees } from './layout';
 import { createProps } from './props';
 import { LAMP_COLOR, LAMP_POWER, createFog, createUniforms } from './shading';
-import { createEnvironment, createHalos, createSky, createSnowfall, createStars } from './sky';
-import { NearTrees, createFarTrees, createSaplings, renderImpostors } from './trees';
+import { bakeSky, createEnvironment, createHalos, createSky, createSnowfall, createStars } from './sky';
+import { NearTrees, bakeLumps, createFarTrees, createSaplings, renderImpostors } from './trees';
 
 const base = import.meta.env.BASE_URL;
 
@@ -52,6 +53,9 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
     geometries('world-rocks.glb'),
   ]);
   const uniforms = createUniforms(light, tracks, basketShadow);
+  const lumps = bakeLumps(renderer), skyMap = bakeSky(renderer, uniforms);
+  uniforms.uLump.value = lumps.texture;
+  uniforms.uSkyMap.value = skyMap.texture;
   const scene = new Scene();
   scene.fog = createFog(uniforms);
 
@@ -66,16 +70,17 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
   lamp.position.copy(key);
   scene.add(sun, sun.target, lamp);
 
-  const environment = createEnvironment(renderer, uniforms);
+  const environment = offscreen(renderer, () => createEnvironment(renderer, uniforms));
   scene.environment = environment.texture;
 
   const trees = winterTrees();
-  const limit = high ? 31 : 25;
+  const limit = high ? 31 : 21;
   const treeTextures = { foliage, twigs, bark };
-  const atlas = renderImpostors(renderer, treeGeo, treeTextures, uniforms);
+  const atlas = offscreen(renderer, () => renderImpostors(renderer, treeGeo, treeTextures, uniforms));
+  const lamps = bakeLamps(renderer, uniforms), relief = bakeRelief(renderer, uniforms, snow, high ? 1536 : 1024);
   const near = new NearTrees(treeGeo, treeTextures, uniforms, trees.filter((t) => t.distance < limit));
   scene.add(
-    createGround(snow, uniforms),
+    createGround(snow, lamps.texture, relief.texture, uniforms, options.quality),
     createSky(uniforms),
     createStars(420),
     near.group,
@@ -83,7 +88,7 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
     createSaplings(under, uniforms),
     createProps({ wood, rock, rocks: ['rock0', 'rock1'].map((n) => rockGeo.get(n)!) }, uniforms),
     createHalos(uniforms),
-    createSnowfall(uniforms, high ? 1300 : 700),
+    createSnowfall(uniforms, high ? 1300 : 500),
   );
 
   const view = new ViewCone();
@@ -121,6 +126,10 @@ export async function create(renderer: WebGLRenderer, options: { quality: WorldQ
       });
       environment.dispose();
       atlas.dispose();
+      lamps.dispose();
+      relief.dispose();
+      lumps.dispose();
+      skyMap.dispose();
       sun.dispose();
       lamp.dispose();
       scene.clear();

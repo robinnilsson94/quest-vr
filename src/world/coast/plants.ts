@@ -7,7 +7,7 @@ import { SUN_VISIBILITY } from './shadows';
 import tufts from './tufts.json';
 
 /** Gräs, ljung och enar som korsade kort i ett enda nät. Korten står still när huvudet rör sig. */
-export function createPlants(map: Texture): Mesh {
+export function createPlants(map: Texture, quality: 'high' | 'low' = 'high'): Mesh {
   const rnd = random(5), position: number[] = [], normal: number[] = [], uv: number[] = [], root: number[] = [], index: number[] = [];
   const add = (x: number, z: number, width: number, height: number, kind: number, planes: number) => {
     const y = groundHeight(x, z) - 0.2 * height, turn = rnd() * Math.PI, tint = rnd();
@@ -28,11 +28,11 @@ export function createPlants(map: Texture): Mesh {
   };
   for (const [cx, cz, size, kind] of tufts as [number, number, number, number][]) {
     const x = cx / 100, z = cz / 100, near = Math.hypot(x, z) < 12, h = [0.17, 0.15, 0.19][kind]! * (size / 100) * (near ? 0.75 : 1.2);
-    if (groundHeight(x, z) < -0.9) continue;
+    if (groundHeight(x, z) < -0.9 || (quality === 'low' && !near && rnd() < 0.5)) continue;
     add(x, z, h * 1.35, h, kind, near ? 3 : 2);
   }
   // Ljung och gräs på den mossiga marken bakom spelaren
-  for (let i = 0; i < 520; i++) {
+  for (let i = 0; i < (quality === 'high' ? 520 : 220); i++) {
     const x = (rnd() - 0.5) * 80, z = 21 + rnd() ** 1.5 * 34, h = 0.2 + 0.28 * rnd();
     if (groundHeight(x, z) > 0.1) add(x, z, h * 1.6, h, rnd() < 0.55 ? 2 : rnd() < 0.5 ? 0 : 1, 2);
   }

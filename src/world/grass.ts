@@ -26,9 +26,9 @@ const HIGH: LayerSpec[] = [
   { name: 'högt', cell: 2, blades: 330, tris: 1, radius: 19, width: 0.0112, roughOnly: true },
 ];
 const LOW: LayerSpec[] = [
-  { name: 'nära', cell: 1, blades: 400, tris: 1, radius: 3, width: 0.006, roughOnly: false },
-  { name: 'mellan', cell: 1, blades: 130, tris: 1, radius: 6, width: 0.012, roughOnly: false },
-  { name: 'högt', cell: 2, blades: 130, tris: 1, radius: 16, width: 0.019, roughOnly: true },
+  { name: 'nära', cell: 1, blades: 300, tris: 1, radius: 3, width: 0.006, roughOnly: false },
+  { name: 'mellan', cell: 1, blades: 90, tris: 1, radius: 5.5, width: 0.014, roughOnly: false },
+  { name: 'högt', cell: 2, blades: 90, tris: 1, radius: 14, width: 0.023, roughOnly: true },
 ];
 
 const VERTEX = /* glsl */ `
@@ -138,6 +138,8 @@ class Layer {
   private readonly half: number;
   private readonly state: Uint8Array;
   private readonly height: Float32Array;
+  /** Återanvänds varje gång, så att gallringen inte skapar skräp medan huvudet vrids. */
+  private readonly range = { start: 0, count: 0 };
 
   constructor(private readonly spec: LayerSpec, seed: number) {
     const base = bladeGeometry(spec, seed);
@@ -207,7 +209,8 @@ class Layer {
     this.geometry.instanceCount = n;
     this.mesh.visible = n > 0;
     this.cells.clearUpdateRanges();
-    this.cells.addUpdateRange(0, n * 4);
+    this.range.count = n * 4;
+    this.cells.updateRanges.push(this.range);
     this.cells.needsUpdate = true;
   }
 }
@@ -223,6 +226,6 @@ export class Grass {
   }
 
   update(view: ViewCone): void {
-    for (const l of this.layers) l.update(view);
+    for (let i = 0; i < this.layers.length; i++) this.layers[i]!.update(view);
   }
 }

@@ -1,5 +1,6 @@
-import { BufferAttribute, BufferGeometry, Mesh, MeshLambertMaterial, type Texture } from 'three';
-import { groundHeight } from './layout';
+import { BufferAttribute, BufferGeometry, Mesh, MeshLambertMaterial, type Texture, type WebGLRenderer, type WebGLRenderTarget } from 'three';
+import { LIGHTMAP_HALF, groundHeight } from './layout';
+import { bakeMap } from './offscreen';
 import { COMMON, shared } from './shading';
 
 export interface GroundTextures {
@@ -7,6 +8,7 @@ export interface GroundTextures {
   grassNormal: Texture;
   forest: Texture;
   path: Texture;
+  tint: Texture;
 }
 
 /** Ringnät: tätt nära korgen, glest mot horisonten. */
@@ -39,15 +41,31 @@ function ringGeometry(): BufferGeometry {
   return g;
 }
 
+const HALF = LIGHTMAP_HALF.toFixed(1);
+/** Färgvariation, klippränder och högt gräs utanför greenen: allt som bara beror på platsen. */
+const TINT = /* glsl */ `
+vec3 surfaceTint(vec2 wp) {
+  float r0 = length(wp) + (valueNoise(wp * 0.9) - 0.5) * 0.8;
+  float mown = 1.0 - smoothstep(11.6, 12.4, r0);
+  // Högre gräs utanför greenen: mörkare botten nära, stråfärg på håll.
+  return macroTint(wp) * mix(vec3(0.86, 0.84, 0.74), vec3(1.08) * mowStripe(wp), mown);
+}`;
+
+/** rgb = färgton / 1.7, a = skogsmark. Ersätter sju brusanrop per pixel med en avläsning. */
+export const bakeTint = (renderer: WebGLRenderer): WebGLRenderTarget => bakeMap(renderer, 1024, `${COMMON}${TINT}`, /* glsl */ `
+vec2 wp = (uv - 0.5) * ${(2 * LIGHTMAP_HALF).toFixed(1)};
+result = vec4(surfaceTint(wp) / 1.7, smoothstep(0.93, 0.62, worldLight(wp).g + (valueNoise(wp * 1.3) - 0.5) * 0.22));`, { ...shared });
+
 /**
  * Lambert med egen ytblandning. Bakad sol multipliceras med ev. realtidsskugga (disc, människa),
  * så huvudtråden kan slå på en liten skuggkarta utan att ändra här. Korgens skugga är redan bakad.
  */
-export function createGround(t: GroundTextures): Mesh {
+export function createGround(t: GroundTextures, quality: 'high' | 'low' = 'high'): Mesh {
   const material = new MeshLambertMaterial();
+  if (quality === 'low') material.defines = { LOW: '' };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared, {
-      tGrass: { value: t.grass }, tGrassN: { value: t.grassNormal }, tForest: { value: t.forest }, tPath: { value: t.path },
+      tGrass: { value: t.grass }, tGrassN: { value: t.grassNormal }, tForest: { value: t.forest }, tPath: { value: t.path }, tTint: { value: t.tint },
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;\nvarying vec3 vWorldN;')
@@ -56,8 +74,8 @@ export function createGround(t: GroundTextures): Mesh {
       .replace('#include <common>', `#include <common>
 varying vec3 vWorld;
 varying vec3 vWorldN;
-uniform sampler2D tGrass, tGrassN, tForest, tPath;
-${COMMON}`)
+uniform sampler2D tGrass, tGrassN, tForest, tPath, tTint;
+${COMMON}${TINT}`)
       .replace('#include <map_fragment>', /* glsl */ `
 vec2 wp = vWorld.xz;
 float camDist = distance(vWorld, cameraPosition);
@@ -65,21 +83,33 @@ vec3 baked = worldLight(wp);
 // Två skalor av samma gräs, vridna mot varandra, tar bort synlig upprepning.
 vec2 uv1 = wp / 1.7;
 vec2 uv2 = mat2(0.8, -0.6, 0.6, 0.8) * wp / 6.3 + 0.37;
-vec3 g1 = texture2D(tGrass, uv1).rgb, g2 = texture2D(tGrass, uv2).rgb;
+vec2 dx = dFdx(wp), dy = dFdy(wp);
+vec3 g2 = texture2D(tGrass, uv2).rgb;
+// På håll är den fina skalan ändå utsuddad till sitt medelvärde; hoppa över avläsningarna.
+vec3 g1 = vec3(0.0819, 0.1220, 0.0369), nTex = vec3(0.0, 0.0, 1.0);
+#ifdef LOW
+const float NEAR = 14.0;
+#else
+const float NEAR = 28.0;
+#endif
+if (camDist < NEAR) {
+  float k = 1.0 - smoothstep(NEAR * 0.65, NEAR, camDist);
+  g1 = mix(g1, texture2D(tGrass, uv1).rgb, k);
+#ifndef LOW
+  nTex.xy = (texture2D(tGrassN, uv1).xy * 2.0 - 1.0) * k;
+#endif
+}
 // Nära: skarpt, med den grova skalan bara som ljusvariation. På håll tar den över.
 float gm = dot(g2, vec3(5.2));
 vec3 surface = mix(g1 * (0.62 + 0.38 * gm), g2, 0.75 * smoothstep(5.0, 34.0, camDist));
-surface *= macroTint(wp);
-float r0 = length(wp) + (valueNoise(wp * 0.9) - 0.5) * 0.8;
-float mown = 1.0 - smoothstep(11.6, 12.4, r0);
-// Högre gräs utanför greenen: mörkare botten nära, stråfärg på håll.
-surface *= mix(vec3(0.86, 0.84, 0.74), vec3(1.08) * mowStripe(wp), mown);
-vec3 nTex = texture2D(tGrassN, uv1).xyz * 2.0 - 1.0;
-vec2 dx = dFdx(wp), dy = dFdy(wp);
-float forest = smoothstep(0.93, 0.62, baked.g + (valueNoise(wp * 1.3) - 0.5) * 0.22);
+vec4 tint = texture2D(tTint, wp / (2.0 * ${HALF}) + 0.5);
+tint.rgb *= 1.7;
+if (max(abs(wp.x), abs(wp.y)) > ${HALF} - 0.5) tint = vec4(surfaceTint(wp), smoothstep(0.93, 0.62, baked.g));
+surface *= tint.rgb;
+float forest = tint.a;
 if (forest > 0.01) {
   vec3 f = textureGrad(tForest, wp / 2.6, dx / 2.6, dy / 2.6).rgb;
-  surface = mix(surface, f * mix(vec3(1.0), macroTint(wp), 0.5), forest);
+  surface = mix(surface, f * mix(vec3(1.0), tint.rgb / vec3(0.86, 0.84, 0.74), 0.5), forest);
 }
 if (baked.b > 0.02) {
   vec3 p = textureGrad(tPath, wp / 2.2, dx / 2.2, dy / 2.2).rgb;
@@ -111,6 +141,8 @@ reflectedLight.directDiffuse *= 1.0 + 0.35 * back;
   const mesh = new Mesh(ringGeometry(), material);
   mesh.name = 'mark';
   mesh.receiveShadow = true;
+  // Efter allt annat ogenomskinligt nära spelaren (gräs, stammar, korg), så att skymda pixlar aldrig räknas.
+  mesh.renderOrder = 0.5;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }

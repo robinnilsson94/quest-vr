@@ -1,8 +1,9 @@
 import {
-  AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry,
+  AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, HalfFloatType, InstancedBufferAttribute, InstancedBufferGeometry,
   Mesh, MeshBasicMaterial, PMREMGenerator, Points, Scene, ShaderMaterial, SphereGeometry, CircleGeometry, Vector3, type WebGLRenderer, type WebGLRenderTarget,
 } from 'three';
 import { random } from '../layout';
+import { bakeMap } from '../offscreen';
 import { LAMPS, lampPosition } from './layout';
 import { COMMON, LAMP_COLOR, OUTPUT, type Uniforms } from './shading';
 
@@ -14,15 +15,11 @@ void main() {
   gl_Position = p.xyww;
 }`;
 
-/** Skymningshimmel i blå timmen: efterglöd, tunna molnslöjor och ett svagt norrsken. */
-export function createSky(uniforms: Uniforms): Mesh {
-  const material = new ShaderMaterial({
-    side: BackSide, depthWrite: false, uniforms, vertexShader: SKY_VERTEX,
-    fragmentShader: /* glsl */ `
-${COMMON}
-varying vec3 vDir;
-void main() {
-  vec3 d = normalize(vDir);
+/** Allt på himlen som står stilla: skymning, efterglöd, molnslöjor och dis. Alfa = hur mycket norrsken som syns genom diset. */
+export const bakeSky = (renderer: WebGLRenderer, uniforms: Uniforms): WebGLRenderTarget => bakeMap(renderer, 768, COMMON, /* glsl */ `
+  vec2 s = (uv - 0.5) / 0.48;
+  float s2 = min(dot(s, s), 1.0);
+  vec3 d = vec3(2.0 * s.x, 1.0 - s2, 2.0 * s.y) / (1.0 + s2);
   float y = max(d.y, 0.0);
   vec2 flatDir = normalize(d.xz + 1e-5);
   float az = 0.5 + 0.5 * dot(flatDir, normalize(uGlow.xz));
@@ -37,15 +34,34 @@ void main() {
   float n = valueNoise(q * vec2(0.9, 2.1) + 3.0) * 0.6 + valueNoise(q * vec2(2.1, 5.0) + 9.0) * 0.28 + valueNoise(q * 9.0) * 0.12;
   float cloud = smoothstep(0.52, 0.86, n) * smoothstep(0.03, 0.2, y);
   c = mix(c, vec3(0.055, 0.075, 0.14) + vec3(0.30, 0.12, 0.10) * a3 * exp(-y * 3.5), cloud * 0.55);
+  float veil = exp(-y * 20.0) * (0.85 - 0.45 * a3);
+  c = mix(c, mix(uFog, uFogGlow, a3 * 0.6), veil);
+  result = vec4(c, 1.0 - veil);`, { ...uniforms }, { type: HalfFloatType });
+
+/** Skymningshimmel i blå timmen: efterglöd, tunna molnslöjor och ett svagt norrsken. */
+export function createSky(uniforms: Uniforms): Mesh {
+  const material = new ShaderMaterial({
+    side: BackSide, depthWrite: false, uniforms, vertexShader: SKY_VERTEX,
+    fragmentShader: /* glsl */ `
+${COMMON}
+uniform sampler2D uSkyMap;
+varying vec3 vDir;
+void main() {
+  vec3 d = normalize(vDir);
+  float y = max(d.y, 0.0);
+  // Himlen ligger färdig i en karta sedd rakt uppifrån; avläsningen behöver ingen atan och får ingen skarv.
+  vec4 still = texture2D(uSkyMap, d.xz * inversesqrt(max(dot(d.xz, d.xz) + y * y, 1e-5)) / (1.0 + y) * 0.48 + 0.5);
+  vec3 c = still.rgb;
   // Norrsken, långsamt och svagt, åt höger bakom korgen
+  if (d.x > -0.26 && y > 0.2) {
   float ang = atan(d.x, -d.z);
   float wave = ang + 0.12 * sin(ang * 5.0 + uTime * 0.03) + 0.05 * sin(ang * 13.0 - uTime * 0.05);
   float low = 0.36 + 0.07 * sin(ang * 3.0 + 1.0);
   float curtain = smoothstep(low - 0.07, low + 0.13, y) * exp(-max(y - low, 0.0) * 6.5);
   float rays = 0.55 + 0.45 * valueNoise(vec2(wave * 26.0, uTime * 0.05));
   float where = smoothstep(-0.25, 0.4, ang) * smoothstep(1.75, 1.0, ang);
-  c += mix(vec3(0.02, 0.115, 0.07), vec3(0.05, 0.03, 0.09), smoothstep(low, low + 0.3, y)) * curtain * rays * where * 0.42;
-  c = mix(c, mix(uFog, uFogGlow, a3 * 0.6), exp(-y * 20.0) * (0.85 - 0.45 * a3));
+  c += mix(vec3(0.02, 0.115, 0.07), vec3(0.05, 0.03, 0.09), smoothstep(low, low + 0.3, y)) * curtain * rays * where * 0.42 * still.a;
+  }
   // Mörkret bryts upp så att himlen inte får band.
   c += (hash12(gl_FragCoord.xy) - 0.5) * 0.0025;
   gl_FragColor = vec4(max(c, 0.0), 1.0);
@@ -55,7 +71,7 @@ void main() {
   const mesh = new Mesh(new SphereGeometry(1, 24, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), material);
   mesh.name = 'himmel';
   mesh.frustumCulled = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = 3.5;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }
@@ -80,7 +96,7 @@ void main() { float r = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(v
   }));
   points.name = 'stjärnor';
   points.frustumCulled = false;
-  points.renderOrder = 1.5;
+  points.renderOrder = 3.6;
   points.matrixAutoUpdate = false;
   return points;
 }

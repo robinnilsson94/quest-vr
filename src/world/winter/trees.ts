@@ -1,10 +1,11 @@
 import {
   BufferAttribute, DoubleSide, DynamicDrawUsage, FrontSide, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter,
-  LinearMipmapLinearFilter, Matrix4, Mesh, OrthographicCamera, Quaternion, Scene, ShaderMaterial, Vector3, WebGLRenderTarget,
+  LinearMipmapLinearFilter, Matrix4, Mesh, OrthographicCamera, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, Vector3, Vector4, WebGLRenderTarget,
   type BufferGeometry, type Texture, type WebGLRenderer,
 } from 'three';
 import { IMPOSTOR_HEIGHT } from '../impostorHeights';
 import { TREE_KINDS, type TreePlacement } from '../layout';
+import { bakeMap } from '../offscreen';
 import type { ViewCone } from '../view';
 import { winterSaplings } from './layout';
 import { COMMON, OUTPUT, type Uniforms } from './shading';
@@ -45,9 +46,22 @@ const shade = (light: string, sky: string, alpha: string): string => /* glsl */ 
 #endif
 `;
 
+const LUMP_PERIOD = 32;
+/** Två oktaver brus i en upprepande ruta; barrens snö läser den i stället för att räkna brus i varje lager löv. */
+export const bakeLumps = (renderer: WebGLRenderer): WebGLRenderTarget => bakeMap(renderer, 512, /* glsl */ `
+${COMMON}
+float tiled(vec2 p, float n) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 a = mod(i, n), b = mod(i + 1.0, n);
+  return mix(mix(hash12(a), hash12(vec2(b.x, a.y)), f.x), mix(hash12(vec2(a.x, b.y)), hash12(b), f.x), f.y);
+}`, `vec2 q = uv * ${LUMP_PERIOD.toFixed(1)};
+result = vec4(tiled(q, ${LUMP_PERIOD.toFixed(1)}) * 0.65 + tiled(q * 2.75 + 0.4, ${(LUMP_PERIOD * 2.75).toFixed(1)}) * 0.35, 0.0, 0.0, 1.0);`,
+{}, { format: RedFormat, wrapS: RepeatWrapping, wrapT: RepeatWrapping });
+
 const LEAF_FRAGMENT = /* glsl */ `
 ${COMMON}
-uniform sampler2D map;
+uniform sampler2D map, uLump;
 varying vec2 vUv;
 varying vec4 vC;
 varying vec3 vN;
@@ -78,8 +92,7 @@ void main() {
 #else
   // Snön ligger i klumpar ovanpå grenarna; barren sticker fram i kanterna och undertill.
   float lum = dot(t.rgb, vec3(0.3, 0.6, 0.1));
-  vec2 q = vUv * 46.0 + vC.b * 17.0;
-  float lump = valueNoise(q) * 0.65 + valueNoise(q * 2.7) * 0.35;
+  float lump = texture2D(uLump, (vUv * 46.0 + vC.b * 17.0) / ${LUMP_PERIOD.toFixed(1)}).r;
   float up = normalize(vN).y * (gl_FrontFacing ? 1.0 : 0.35);
   float snow = smoothstep(0.34, 0.66, lump * 0.62 + up * 0.44 + smoothstep(0.01, 0.10, lum) * 0.16);
   snow = 0.14 + 0.86 * snow * smoothstep(0.15, 0.6, t.a);
@@ -159,38 +172,35 @@ export function renderImpostors(renderer: WebGLRenderer, geometries: Map<string,
   const target = new WebGLRenderTarget(2048, 2048, { generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, samples: 4 });
   const mats = materials(t, uniforms, true);
   const old = renderer.getRenderTarget(), autoClear = renderer.autoClear;
-  const camera = new OrthographicCamera(-1, 1, 1, 0, 0.1, 60);
-  camera.position.set(0, 0, 30);
+  const camera = new OrthographicCamera(-0.25, 0.25, 1, 0, 0.1, 6);
+  camera.position.set(0, 0, 3);
   camera.updateMatrixWorld();
   const scene = new Scene();
-  const m = new Matrix4();
+  const m = new Matrix4(), scale = new Matrix4();
+  // Allt i ett enda render-anrop: Quests webbläsare kastar de flersamplade pixlarna efter varje anrop,
+  // så med ett anrop per träd överlevde bara det sista. Vyrutan byts i stället före varje nät.
+  TREE_KINDS.forEach((name, kind) => {
+    const size = 1 / IMPOSTOR_HEIGHT[kind]!;
+    for (let k = 0; k < 2; k++) {
+      const c = kind * 2 + k;
+      m.makeRotationY(0.6 + k * 1.9).premultiply(scale.makeScale(size, size, size));
+      const matrix = new InstancedBufferAttribute(new Float32Array(m.toArray()), 16);
+      const tint = new InstancedBufferAttribute(new Float32Array([0.5]), 1);
+      const cell = new Vector4((c % 6) * 341, 2048 - (Math.floor(c / 6) + 1) * 682, 341, 682);
+      PARTS.forEach((p, i) => {
+        const mesh = new Mesh(instanced(part(geometries, `${name}_${p}`), matrix, tint), mats[Math.floor(kind / 3)]![i]);
+        mesh.frustumCulled = false;
+        mesh.onBeforeRender = () => renderer.state.viewport(cell);
+        scene.add(mesh);
+      });
+    }
+  });
   renderer.setRenderTarget(target);
   renderer.setClearColor(0x4a5058, 0);
   renderer.clear();
   renderer.autoClear = false;
-  TREE_KINDS.forEach((name, kind) => {
-    const H = IMPOSTOR_HEIGHT[kind]!;
-    camera.left = -H / 4;
-    camera.right = H / 4;
-    camera.top = H;
-    camera.updateProjectionMatrix();
-    for (let k = 0; k < 2; k++) {
-      const c = kind * 2 + k;
-      const matrix = new InstancedBufferAttribute(new Float32Array(m.makeRotationY(0.6 + k * 1.9).toArray()), 16);
-      const tint = new InstancedBufferAttribute(new Float32Array([0.5]), 1);
-      const meshes = PARTS.map((p, i) => {
-        const mesh = new Mesh(instanced(part(geometries, `${name}_${p}`), matrix, tint), mats[Math.floor(kind / 3)]![i]);
-        mesh.frustumCulled = false;
-        return mesh;
-      });
-      scene.add(...meshes);
-      target.viewport.set((c % 6) * 341, 2048 - (Math.floor(c / 6) + 1) * 682, 341, 682);
-      renderer.setRenderTarget(target);
-      renderer.render(scene, camera);
-      scene.remove(...meshes);
-      for (const mesh of meshes) mesh.geometry.dispose();
-    }
-  });
+  renderer.render(scene, camera);
+  for (const mesh of scene.children) (mesh as Mesh).geometry.dispose();
   renderer.setRenderTarget(old);
   renderer.setClearColor(0, 1);
   renderer.autoClear = autoClear;

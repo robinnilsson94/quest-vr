@@ -91,6 +91,6 @@ void main() {
   mesh.name = 'hav';
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = 3.2;
   return mesh;
 }

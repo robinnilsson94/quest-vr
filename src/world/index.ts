@@ -6,8 +6,9 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { Grass } from './grass';
-import { createGround } from './ground';
+import { bakeTint, createGround } from './ground';
 import { SUN_DIRECTION } from './layout';
+import { offscreen } from './offscreen';
 import { createProps } from './props';
 import { createFog, shared } from './shading';
 import { createSky } from './sky';
@@ -23,6 +24,8 @@ export interface World {
   /** Solen. Kastar ingen realtidsskugga förrän huvudtråden slår på castShadow; marken tar emot. */
   sun: DirectionalLight;
   update(time: number, wind: Vector3, camera: Camera): void;
+  /** Frigör det som inte syns i scenens material: markens texturer, bakade kartor och omgivningen. */
+  dispose(): void;
 }
 
 const base = import.meta.env.BASE_URL;
@@ -84,25 +87,31 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
   sun.position.set(...SUN_DIRECTION).multiplyScalar(20);
   scene.add(sun, sun.target);
 
+  const owned: { dispose(): void }[] = [grass, grassNormal, forest, path, sky, light, basketShadow, foliage, bark, impostors, under, rock, wood];
+  const tint = bakeTint(renderer);
+  owned.push(tint);
+
   if (env) {
     env.mapping = EquirectangularReflectionMapping;
     const pmrem = new PMREMGenerator(renderer);
-    scene.environment = pmrem.fromEquirectangular(env).texture;
+    const environment = offscreen(renderer, () => pmrem.fromEquirectangular(env));
+    owned.push(environment);
+    scene.environment = environment.texture;
     env.dispose();
     pmrem.dispose();
   }
 
-  const { near, far } = splitTrees(quality === 'high' ? 33 : 26);
+  const { near, far } = splitTrees(quality === 'high' ? 33 : 22);
   const trees = new NearTrees(treeGeo, foliage, bark, near);
   const blades = new Grass(quality);
   const uv = 341 / 2048;
   scene.add(
-    createGround({ grass, grassNormal, forest, path }),
+    createGround({ grass, grassNormal, forest, path, tint: tint.texture }, quality),
     createSky(sky),
     trees.group,
     blades.group,
     createCards('skog', far, impostors, [uv, 682 / 2048], [2048, 2048], 0.5),
-    createCards('undervegetation', understoryCards(), under, [0.25, 1], [2048, 512], 1),
+    createCards('undervegetation', quality === 'high' ? understoryCards() : understoryCards().filter((_, i) => i % 5 < 3), under, [0.25, 1], [2048, 512], 1),
     createProps(['rock0', 'rock1'].map((n) => rockGeo.get(n)!), rock, wood),
   );
 
@@ -125,5 +134,12 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
   probe.position.set(0, 1.65, 5);
   update(0, new Vector3(), probe);
   await renderer.compileAsync(scene, probe);
-  return { scene, sun, update };
+  return {
+    scene, sun, update,
+    dispose: () => {
+      for (const o of owned) o.dispose();
+      owned.length = 0;
+      if (shared.uLight.value === light) shared.uLight.value = shared.uBasketShadow.value = null;
+    },
+  };
 }

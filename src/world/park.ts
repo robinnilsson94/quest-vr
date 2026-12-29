@@ -3,13 +3,20 @@ import type { Course } from './courses';
 import { createWorld, groundHeight, SUN_DIRECTION, type WorldQuality } from './index';
 
 export async function create(renderer: WebGLRenderer, options: { quality: WorldQuality }): Promise<Course> {
-  const { scene, sun, update } = await createWorld(renderer, options);
+  const world = await createWorld(renderer, options);
+  const { scene, sun, update } = world;
   return {
     scene, sun, update, groundHeight,
     sunDirection: SUN_DIRECTION,
     bakedBasketShadow: true,
     exposure: 1,
-    dispose: () => disposeTree(scene),
+    dispose: () => {
+      disposeTree(scene);
+      world.dispose();
+      sun.dispose();
+      scene.environment = null;
+      scene.clear();
+    },
   };
 }
 

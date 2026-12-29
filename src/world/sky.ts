@@ -42,7 +42,7 @@ void main() {
   const mesh = new Mesh(new SphereGeometry(1, 24, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), material);
   mesh.name = 'himmel';
   mesh.frustumCulled = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = 3.5;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }

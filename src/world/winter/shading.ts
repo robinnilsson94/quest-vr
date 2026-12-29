@@ -23,6 +23,9 @@ export const createUniforms = (light: Texture, tracks: Texture, basketShadow: Te
   uLight: { value: light },
   uTracks: { value: tracks },
   uBasketShadow: { value: basketShadow },
+  /** Bakas vid laddning: snöklumpar på barren och himlen utan norrsken. */
+  uLump: { value: null as Texture | null },
+  uSkyMap: { value: null as Texture | null },
 }) satisfies Record<string, IUniform>;
 
 export const FOG_DENSITY = 0.0085;
