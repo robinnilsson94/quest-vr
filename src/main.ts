@@ -14,7 +14,6 @@ import { browserStorage, Sharpness } from './sharpness';
 import { setupSessions } from './xrSession';
 
 const FPS_INTERVAL = 1; // sekunder
-const LOW_FPS = 66;
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
 const picker = document.querySelector<HTMLFieldSetElement>('#courses')!;
@@ -26,7 +25,7 @@ async function start(): Promise<void> {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor'); // y = 0 är ditt riktiga golv
-  const sharpness = new Sharpness(renderer.xr, LOW_FPS, browserStorage());
+  const sharpness = new Sharpness(renderer.xr, browserStorage());
   document.body.prepend(renderer.domElement);
 
   const camera = new PerspectiveCamera(60, 1, 0.05, 600);
@@ -134,12 +133,12 @@ async function start(): Promise<void> {
       void audio.unlock();
       audio.ambience(true);
     },
-    onStart: (mode) => {
+    onStart: (mode, session) => {
+      sharpness.begin(session);
       if (mode === 'immersive-ar') enterRoom();
       else game.sessionChanged(true);
     },
     onEnd: (mode) => {
-      sharpness.restart();
       game.sessionChanged(false);
       resetCamera();
       if (mode !== 'immersive-ar') return;

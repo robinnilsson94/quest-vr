@@ -6,6 +6,7 @@ import {
 import { IMPOSTOR_HEIGHT } from '../impostorHeights';
 import { TREE_KINDS, type TreePlacement } from '../layout';
 import { bakeMap } from '../offscreen';
+import { nearestFirst } from '../trees';
 import type { ViewCone } from '../view';
 import { winterSaplings } from './layout';
 import { COMMON, OUTPUT, type Uniforms } from './shading';
@@ -214,6 +215,8 @@ interface Species {
   trees: TreePlacement[];
   matrices: Float32Array;
   meshes: Mesh<InstancedBufferGeometry>[];
+  order: Uint16Array;
+  away: Float32Array;
   matrix: InstancedBufferAttribute;
   tint: InstancedBufferAttribute;
 }
@@ -244,7 +247,7 @@ export class NearTrees {
         this.group.add(mesh);
         return mesh;
       });
-      this.species.push({ trees: own, matrices, meshes, matrix, tint });
+      this.species.push({ trees: own, matrices, meshes, order: Uint16Array.from(own.keys()), away: new Float32Array(own.length), matrix, tint });
     });
   }
 
@@ -252,10 +255,13 @@ export class NearTrees {
     for (const s of this.species) {
       const out = s.matrix.array as Float32Array, tint = s.tint.array as Float32Array;
       let n = 0;
-      for (let i = 0; i < s.trees.length; i++) {
+      let first = 0;
+      nearestFirst(s.trees, s.order, s.away, view);
+      for (const i of s.order) {
         const t = s.trees[i]!;
         if (!view.sees(t.x, t.z, 4.2)) continue;
         for (let k = 0; k < 16; k++) out[n * 16 + k] = s.matrices[i * 16 + k]!;
+        if (n === 0) first = i;
         tint[n++] = t.tint;
       }
       s.matrix.needsUpdate = true;
@@ -263,6 +269,8 @@ export class NearTrees {
       for (const mesh of s.meshes) {
         mesh.geometry.instanceCount = n;
         mesh.visible = n > 0;
+        // Arten med närmaste trädet först, av samma skäl som träden inom arten.
+        if (mesh.renderOrder >= 2) mesh.renderOrder = 2 + 1e-5 * s.away[first]!;
       }
     }
   }

@@ -1,8 +1,8 @@
 import {
   BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, Group, InstancedBufferAttribute,
-  InstancedBufferGeometry, Mesh, ShaderMaterial,
+  InstancedBufferGeometry, Mesh, ShaderMaterial, type Texture,
 } from 'three';
-import { FLAT_RADIUS, forestMask, groundHeight, pathDistance, random } from './layout';
+import { FLAT_RADIUS, LIGHTMAP_HALF, forestMask, groundHeight, pathDistance, random } from './layout';
 import { COMMON, OUTPUT, shared } from './shading';
 import type { ViewCone } from './view';
 
@@ -39,6 +39,7 @@ attribute vec4 aCell;   // världs-x, världs-z, vridning (0-3), marktyp
 uniform float uRadius;
 uniform float uWidth;
 uniform float uRough;
+uniform sampler2D uTint;
 varying vec3 vColor;
 void main() {
   vec2 q = aBlade.xy;
@@ -47,7 +48,8 @@ void main() {
   float rnd = aBlade.z;
   float rnd2 = fract(rnd * 57.31 + aCell.x * 0.37 + aCell.y * 0.73);
   vec3 light = worldLight(root);
-  float r0 = length(root) + (valueNoise(root * 0.9) - 0.5) * 0.8;
+  vec4 tint = texture2D(uTint, root / ${(2 * LIGHTMAP_HALF).toFixed(1)} + 0.5);
+  float r0 = length(root) + (tint.a - 0.5) * 0.8;
   float rough = smoothstep(11.9, 13.6, r0);
   float forest = smoothstep(0.93, 0.62, light.g);
   float path = smoothstep(0.62, 0.3, light.b);
@@ -80,7 +82,7 @@ void main() {
   vec3 green = mix(vec3(0.045, 0.076, 0.018), vec3(0.122, 0.148, 0.042), rnd2);
   vec3 straw = vec3(0.24, 0.20, 0.095);
   vec3 albedo = mix(green, straw, step(mix(0.9, 0.80, rough), fract(rnd * 17.0)) * 0.75 + rough * 0.14 * t);
-  albedo *= macroTint(root) * mix(mowStripe(root), 0.92, rough);
+  albedo *= tint.rgb * 2.0 * mix(mowStripe(root), 0.92, rough);
   float rootDark = mix(mix(0.38, 0.26, rough), 1.4, t);
   float back = pow(max(dot(view, uSunDir * vec3(1.0, 0.35, 1.0)), 0.0), 3.0);
   float sun = light.r * (d < 14.0 ? basketShadow(root) : 1.0);
@@ -141,7 +143,7 @@ class Layer {
   /** Återanvänds varje gång, så att gallringen inte skapar skräp medan huvudet vrids. */
   private readonly range = { start: 0, count: 0 };
 
-  constructor(private readonly spec: LayerSpec, seed: number) {
+  constructor(private readonly spec: LayerSpec, seed: number, tint: Texture) {
     const base = bladeGeometry(spec, seed);
     for (const k of ['position', 'aBlade', 'aT']) this.geometry.setAttribute(k, base.getAttribute(k));
     this.geometry.setIndex(base.getIndex());
@@ -158,6 +160,7 @@ class Layer {
       side: DoubleSide,
       uniforms: {
         ...shared,
+        uTint: { value: tint },
         uRadius: { value: spec.radius },
         uWidth: { value: spec.width },
         uRough: { value: spec.roughOnly ? 1 : 0 },
@@ -220,8 +223,8 @@ export class Grass {
   readonly group = new Group();
   private readonly layers: Layer[];
 
-  constructor(quality: 'high' | 'low') {
-    this.layers = (quality === 'high' ? HIGH : LOW).map((s, i) => new Layer(s, 11 + i));
+  constructor(quality: 'high' | 'low', tint: Texture) {
+    this.layers = (quality === 'high' ? HIGH : LOW).map((s, i) => new Layer(s, 11 + i, tint));
     for (const l of this.layers) this.group.add(l.mesh);
   }
 

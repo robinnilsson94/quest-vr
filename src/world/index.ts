@@ -6,7 +6,7 @@ import {
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { Grass } from './grass';
-import { bakeTint, createGround } from './ground';
+import { bakeGrassTint, bakeTint, createGround } from './ground';
 import { SUN_DIRECTION } from './layout';
 import { offscreen } from './offscreen';
 import { createProps } from './props';
@@ -89,7 +89,8 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
 
   const owned: { dispose(): void }[] = [grass, grassNormal, forest, path, sky, light, basketShadow, foliage, bark, impostors, under, rock, wood];
   const tint = bakeTint(renderer);
-  owned.push(tint);
+  const grassTint = bakeGrassTint(renderer);
+  owned.push(tint, grassTint);
 
   if (env) {
     env.mapping = EquirectangularReflectionMapping;
@@ -103,7 +104,7 @@ export async function createWorld(renderer: WebGLRenderer, options: { quality?: 
 
   const { near, far } = splitTrees(quality === 'high' ? 33 : 22);
   const trees = new NearTrees(treeGeo, foliage, bark, near);
-  const blades = new Grass(quality);
+  const blades = new Grass(quality, grassTint.texture);
   const uv = 341 / 2048;
   scene.add(
     createGround({ grass, grassNormal, forest, path, tint: tint.texture }, quality),

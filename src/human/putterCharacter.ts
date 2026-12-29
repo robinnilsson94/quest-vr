@@ -1,4 +1,4 @@
-import { AnimationMixer, Group, LoopOnce, LoopRepeat, Mesh, Object3D } from 'three';
+import { AnimationMixer, Group, LoopOnce, LoopRepeat, Mesh, Object3D, SkinnedMesh, Sphere, Vector3 } from 'three';
 import type { AnimationAction } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -7,6 +7,8 @@ export type PutterAction = 'idle' | 'putt' | 'celebrate' | 'disappointed';
 
 const ACTIONS: readonly PutterAction[] = ['idle', 'putt', 'celebrate', 'disappointed'];
 const FADE = 0.35;
+/** Radie i meter kring magen som rymmer hela kroppen i alla animationer. */
+const REACH = 1.6;
 
 /** Högerhänt discgolfspelare. Står i gruppens origo med fötterna på y = 0 och puttar mot -Z. */
 export class PutterCharacter {
@@ -28,9 +30,13 @@ export class PutterCharacter {
   private constructor(gltf: GLTF) {
     this.group.name = 'putter-character';
     this.group.add(gltf.scene);
+    gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse((object) => {
-      // Skelettet flyttar nätet utanför vilolägets gränser.
-      if (object instanceof Mesh) object.frustumCulled = false;
+      // Skelettet flyttar nätet utanför vilolägets gränser; en fast sfär rymmer alla rörelser och låter Kim hoppas över utanför bild.
+      if (object instanceof SkinnedMesh) {
+        const { matrixWorld } = object;
+        object.boundingSphere = new Sphere(new Vector3(0, 1, 0), REACH).applyMatrix4(matrixWorld.clone().invert());
+      } else if (object instanceof Mesh) object.frustumCulled = false;
     });
     this.discSocket = gltf.scene.getObjectByName('discSocket') ?? new Object3D();
     this.releaseTime = readReleaseTime(gltf.scene);

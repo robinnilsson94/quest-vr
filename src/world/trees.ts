@@ -95,6 +95,9 @@ interface Species {
   trees: TreePlacement[];
   matrices: Float32Array;
   meshes: Mesh<InstancedBufferGeometry>[];
+  /** Träden i ordning från spelaren och utåt, och avståndet i kvadrat. */
+  order: Uint16Array;
+  away: Float32Array;
   matrixAttribute: InstancedBufferAttribute;
   tintAttribute: InstancedBufferAttribute;
 }
@@ -145,7 +148,7 @@ export class NearTrees {
         this.group.add(mesh);
         return mesh;
       });
-      this.species.push({ trees: own, matrices, meshes, matrixAttribute, tintAttribute });
+      this.species.push({ trees: own, matrices, meshes, order: Uint16Array.from(own.keys()), away: new Float32Array(own.length), matrixAttribute, tintAttribute });
     });
   }
 
@@ -154,10 +157,13 @@ export class NearTrees {
       const out = s.matrixAttribute.array as Float32Array;
       const tint = s.tintAttribute.array as Float32Array;
       let n = 0;
-      for (let i = 0; i < s.trees.length; i++) {
+      let first = 0;
+      nearestFirst(s.trees, s.order, s.away, view);
+      for (const i of s.order) {
         const t = s.trees[i]!;
         if (!view.sees(t.x, t.z, 4.2)) continue;
         for (let k = 0; k < 16; k++) out[n * 16 + k] = s.matrices[i * 16 + k]!;
+        if (n === 0) first = i;
         tint[n++] = t.tint;
       }
       s.matrixAttribute.needsUpdate = true;
@@ -165,8 +171,21 @@ export class NearTrees {
       for (const mesh of s.meshes) {
         mesh.geometry.instanceCount = n;
         mesh.visible = n > 0;
+        // Arten med närmaste trädet först, av samma skäl som träden inom arten.
+        if (mesh.renderOrder >= 2) mesh.renderOrder = 2 + 1e-5 * s.away[first]!;
       }
     }
+  }
+}
+
+/** Närmast först: kronorna bakom döljs då av djuptestet innan deras pixlar räknas. Nästan sorterat sedan sist, så instickssortering räcker. */
+export function nearestFirst(trees: readonly { x: number; z: number }[], order: Uint16Array, away: Float32Array, view: { x: number; z: number }): void {
+  for (let i = 0; i < trees.length; i++) away[i] = (trees[i]!.x - view.x) ** 2 + (trees[i]!.z - view.z) ** 2;
+  for (let i = 1; i < order.length; i++) {
+    const own = order[i]!;
+    let k = i;
+    for (; k > 0 && away[order[k - 1]!]! > away[own]!; k--) order[k] = order[k - 1]!;
+    order[k] = own;
   }
 }
 

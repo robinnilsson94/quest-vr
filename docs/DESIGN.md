@@ -6,7 +6,7 @@ Mål: verklighetstroget puttingspel i Quests webbläsare (Quest 2/3/3S), stabila
 - Meter, sekunder, kg, radianer. Y uppåt, y=0 är marken vid korgen. Högerhänt koordinatsystem (three.js).
 - Korgen står i origo. Spelaren står på +Z och kastar mot -Z. Marken är plan inom 15 m från korgen.
 - TypeScript strict, `noUnusedLocals`. Svenska kommentarer, korta, bara där de behövs. Ingen allokering per bildruta.
-- Total budget per öga: <= 100 draw calls, <= 300k trianglar på Quest 2, <= 560k på Quest 3 (Metas riktvärde är 1,3-1,8 miljoner per bild för båda ögonen), nedladdning <= 25 MB, texturer <= 2048 (helst 1024) i webp/jpg.
+- Total budget per öga: <= 100 draw calls, <= 300k trianglar på Quest 2, <= 560k på Quest 3 (Metas riktvärde är 1,3-1,8 miljoner; emulatorns räknare visar båda ögonen tillsammans), nedladdning <= 25 MB, texturer <= 2048 (helst 1024) i webp/jpg.
   Inga postprocess-pass, ingen transmission, inga realtidsskuggor utom ev. en liten karta runt korg/disc. Bakat ljus föredras.
 - Solens riktning (mot solen): normalize(0.45, 0.62, 0.35), varm sen eftermiddag. ACES/AgX-tonemapping sätts i main.
 - Assets: endast CC0, MIT eller egengjort. CC-BY bara om det inte finns alternativ. Varje fil skrivs i docs/licenses/<modul>.md (källa, licens, URL).

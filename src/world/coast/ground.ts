@@ -165,7 +165,7 @@ reflectedLight.indirectDiffuse = surface * (uSky * (0.62 + 0.38 * wn.y) * (1.0 -
   const mesh = new Mesh(geometry(), material);
   mesh.name = 'häll';
   mesh.receiveShadow = true;
-  mesh.renderOrder = 0.5;
+  mesh.renderOrder = 2.5;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }

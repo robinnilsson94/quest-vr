@@ -33,6 +33,9 @@ function linksFor(topRadius: number): number {
 /** Skakningen efter en träff: ett synligt darr ovanpå fysikens rörelse, störst där discen tog i. */
 const SHAKE = { amplitude: 0.024, fullSpeed: 9, decay: 2.4, rate: 62, wave: 9, max: 0.032, rest: 0.0006 };
 
+/** Rörelser under en tiondels millimeter syns inte. */
+const STILL = 1e-4;
+
 function random(seed: number): number {
   const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -49,11 +52,14 @@ export class ChainLinks {
   private readonly counts = new Uint16Array(COUNT);
   private readonly arc = new Float32Array(NODES);
   private readonly world = new Vector3();
+  /** Slingornas noder när länkarna senast lades ut. */
+  private readonly drawn = new Float32Array(COUNT * NODES * 3).fill(NaN);
   /** Per slinga: utslag i meter, höjd längs slingan (0–1), tid sedan träffen och riktning i sidled. */
   private readonly shake = new Float32Array(COUNT);
   private readonly shakeAt = new Float32Array(COUNT);
   private readonly shakeAge = new Float32Array(COUNT);
   private readonly shakeSide = new Float32Array(COUNT);
+  private wasShaking = false;
 
   constructor(group: Group, near: BufferGeometry, far: BufferGeometry, material: Material) {
     const outer = linksFor(BASKET.outerTopRadius), inner = linksFor(BASKET.innerTopRadius);
@@ -115,7 +121,23 @@ export class ChainLinks {
     }
   }
 
+  /** Sant om någon nod flyttats eller någon slinga skakar. Hängande kedjor behöver inte räknas om och skickas till grafikkretsen. */
+  private moved(chains: ChainSource): boolean {
+    const { drawn } = this;
+    let moved = this.wasShaking;
+    for (let s = 0, k = 0; s < COUNT; s++) {
+      moved ||= this.shake[s]! > 0;
+      const p = chains.strands[s]!.nodes;
+      for (let i = 0; i < p.length && !moved; i++, k++) moved = !(Math.abs(p[i]! - drawn[k]!) < STILL);
+    }
+    if (!moved) return false;
+    for (let s = 0; s < COUNT; s++) drawn.set(chains.strands[s]!.nodes, s * NODES * 3);
+    return true;
+  }
+
   update(chains: ChainSource, dt = 0): void {
+    if (!this.moved(chains)) return;
+    this.wasShaking = false;
     const { matrices: m, roll, arc } = this;
     let link = 0;
     for (let s = 0; s < COUNT; s++) {
@@ -136,7 +158,8 @@ export class ChainLinks {
       const age = this.shakeAge[s]! += dt;
       const swing = this.shake[s]! * Math.exp(-SHAKE.decay * age);
       const shaking = swing > SHAKE.rest;
-      if (!shaking) this.shake[s] = 0;
+      if (shaking) this.wasShaking = true;
+      else this.shake[s] = 0;
       // Darret börjar smalt vid träffpunkten och sprider sig längs slingan.
       const spread = 1 / (0.2 + 0.5 * age);
       const beat = age * SHAKE.rate * (0.88 + 0.24 * random(s + 400));
@@ -183,7 +206,8 @@ export class ChainLinks {
   }
 
   selectDetail(camera: Camera): void {
-    camera.getWorldPosition(this.world);
+    // Inte getWorldPosition: den räknar om matrisen, och XR-kamerans saknar då spelarens plats på banan.
+    this.world.setFromMatrixPosition(camera.matrixWorld);
     this.far.parent!.worldToLocal(this.world);
     const x = this.world.x, y = this.world.y - 1.1, z = this.world.z;
     const distance = Math.sqrt(x * x + y * y + z * z);

@@ -129,6 +129,7 @@ export class Game {
   private spoken = '';
   private fps = 0;
   private boardDirty = true;
+  private shadowTurn = false;
 
   constructor(private readonly parts: GameParts) {
     const { rig, camera, friend, discs, basket, renderer, shadows } = parts;
@@ -246,6 +247,7 @@ export class Game {
     this.board.setRoom(room);
     if (!room && shadows) {
       place.sun.castShadow = true;
+      place.sun.shadow.autoUpdate = false;
       place.sun.shadow.mapSize.set(1024, 1024);
       place.sun.shadow.bias = -0.002;
       Object.assign(place.sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 24 });
@@ -339,6 +341,9 @@ export class Game {
 
   /** Uppdaterar banans egna rörelser. */
   updatePlace(time: number): void {
+    // I vila andas Kim så långsamt att skuggan räcker att rita varannan bildruta.
+    this.shadowTurn = !this.shadowTurn;
+    if (this.place && !this.inRoom && (this.shadowTurn || this.parts.friend.action !== 'idle')) this.place.sun.shadow.needsUpdate = true;
     if (this.phase !== 'loading') this.place?.update(time, this.wind, this.parts.camera);
   }
 

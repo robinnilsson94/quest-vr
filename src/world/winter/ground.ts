@@ -133,7 +133,7 @@ reflectedLight.indirectDiffuse = vec3(0.0);
   const mesh = new Mesh(ringGeometry(), material);
   mesh.name = 'snötäcke';
   mesh.receiveShadow = true;
-  mesh.renderOrder = 0.5;
+  mesh.renderOrder = 2.5;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }

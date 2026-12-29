@@ -1,13 +1,11 @@
 import type { WebGLRenderer } from 'three';
 
-const TARGET_FRAME_RATE = 72; // klaras av alla Quest-modeller med god marginal
-
 export type PlayMode = 'immersive-vr' | 'immersive-ar';
 
 interface Hooks {
   /** Anropas direkt i klicket: ljud får bara startas då. */
   onClick(): void;
-  onStart(mode: PlayMode): void;
+  onStart(mode: PlayMode, session: XRSession): void;
   onEnd(mode: PlayMode): void;
 }
 
@@ -61,8 +59,7 @@ export function setupSessions(renderer: WebGLRenderer, hooks: Hooks): { setReady
         status.textContent = 'Välkommen tillbaka. Välj var du vill spela.';
         hooks.onEnd(mode);
       });
-      hooks.onStart(mode);
-      await setFrameRate(session);
+      hooks.onStart(mode, session);
     } catch (error) {
       await session?.end().catch(() => {});
       busy = false;
@@ -87,10 +84,4 @@ export function setupSessions(renderer: WebGLRenderer, hooks: Hooks): { setReady
       if (value && mode === 'immersive-vr') explain();
     },
   };
-}
-
-async function setFrameRate(session: XRSession): Promise<void> {
-  if (!session.supportedFrameRates?.includes(TARGET_FRAME_RATE)) return;
-  // Går det inte att byta behåller headsetet sin egen bildfrekvens.
-  await session.updateTargetFrameRate(TARGET_FRAME_RATE).catch(() => {});
 }

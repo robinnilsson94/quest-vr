@@ -51,6 +51,11 @@ vec3 surfaceTint(vec2 wp) {
   return macroTint(wp) * mix(vec3(0.86, 0.84, 0.74), vec3(1.08) * mowStripe(wp), mown);
 }`;
 
+/** Grässtrånas brus: rgb = färgton / 2 (utan klippning), a = brus för greenens kant. Slipper fem brusanrop per hörn. */
+export const bakeGrassTint = (renderer: WebGLRenderer): WebGLRenderTarget => bakeMap(renderer, 1024, COMMON, /* glsl */ `
+vec2 wp = (uv - 0.5) * ${(2 * LIGHTMAP_HALF).toFixed(1)};
+result = vec4(macroTint(wp) / 2.0, valueNoise(wp * 0.9));`, { ...shared });
+
 /** rgb = färgton / 1.7, a = skogsmark. Ersätter sju brusanrop per pixel med en avläsning. */
 export const bakeTint = (renderer: WebGLRenderer): WebGLRenderTarget => bakeMap(renderer, 1024, `${COMMON}${TINT}`, /* glsl */ `
 vec2 wp = (uv - 0.5) * ${(2 * LIGHTMAP_HALF).toFixed(1)};
@@ -143,8 +148,8 @@ reflectedLight.directDiffuse *= 1.0 + 0.35 * back;
   const mesh = new Mesh(ringGeometry(), material);
   mesh.name = 'mark';
   mesh.receiveShadow = true;
-  // Efter allt annat ogenomskinligt nära spelaren (gräs, stammar, korg), så att skymda pixlar aldrig räknas.
-  mesh.renderOrder = 0.5;
+  // Efter allt annat ogenomskinligt nära spelaren (gräs, stammar, korg, kronor), så att skymda pixlar aldrig räknas.
+  mesh.renderOrder = 2.5;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }
