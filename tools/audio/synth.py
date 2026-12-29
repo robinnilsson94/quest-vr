@@ -1,4 +1,5 @@
 """Bygger alla spelljud offline: modalsyntes + stokastiska kollisioner + CC0-inspelningar.
+Fåglar, övriga underlag och ljudmiljöer byggs av courses.py.
 
   sh fetch.sh /tmp/audio-src && python synth.py /tmp/audio-src
 Skriver public/audio/sfx.ogg, public/audio/ambience.ogg och src/audio/sprites.ts.
@@ -467,99 +468,6 @@ def mallet(notes, gap):
     return y
 
 
-# ---------- fåglar: arttypisk struktur, rena toner med FM och AM ----------
-def tone(f, amp):
-    """f och amp är kurvor; svag andraton som hos riktiga fåglar."""
-    ph = 2 * np.pi * np.cumsum(f) / SR
-    return amp * (np.sin(ph) + .06 * np.sin(2 * ph + .4))
-
-
-def note(f0, f1, dur, bend=0., trem=0., tf=0.):
-    n = int(dur * SR)
-    u = np.linspace(0, 1, n)
-    f = f0 * (f1 / f0) ** u * (1 + bend * np.sin(np.pi * u)) * (1 + .003 * np.sin(2 * np.pi * rng.uniform(20, 40) * u * dur))
-    if tf:
-        f = f * (1 + trem * np.sin(2 * np.pi * tf * u * dur))
-    return tone(f, np.sin(np.pi * u ** .8) ** .7 * (1 + .1 * np.sin(2 * np.pi * rng.uniform(30, 60) * u * dur)))
-
-
-def seq(items, dur):
-    y = np.zeros(int(dur * SR))
-    for t, g, a in items:
-        add(y, g, t, a)
-    return y
-
-
-def great_tit():
-    hi, lo = rng.uniform(5600, 6100), rng.uniform(4000, 4400)
-    it, t = [], .02
-    for _ in range(rng.integers(4, 7)):
-        it += [(t, note(hi, hi * .97, .085), .75), (t + .13, note(lo, lo * 1.01, .15), 1)]
-        t += rng.uniform(.33, .35)
-    return seq(it, t + .1)
-
-
-def chaffinch():
-    it, t, f = [], .02, rng.uniform(5200, 5600)
-    for i in range(rng.integers(12, 16)):
-        k = i // 5
-        d = (.075, .085, .06)[min(k, 2)]
-        it.append((t, note(f * 1.12, f * .78, d, bend=.06), .45 + .035 * i))
-        t += d + .03
-        f *= .965
-    it += [(t, note(3200, 5600, .07), .9), (t + .08, note(5400, 2700, .16, bend=.1), 1), (t + .26, note(3000, 2500, .06), .5)]
-    return seq(it, t + .45)
-
-
-def willow_warbler():
-    it, t = [], .02
-    n = rng.integers(15, 19)
-    for i in range(n):
-        u = i / n
-        f = 5900 * (2600 / 5900) ** u * rng.normal(1, .03)
-        d = .06 + .05 * u
-        it.append((t, note(f * 1.15, f * .88, d, bend=.05), np.sin(np.pi * (u * .8 + .1)) ** .7))
-        t += d + .05 + .035 * u
-    return seq(it, t + .15)
-
-
-def blackbird():
-    it, t = [], .02
-    for _ in range(rng.integers(5, 7)):
-        f = rng.uniform(1700, 2700)
-        d = rng.uniform(.13, .3)
-        it.append((t, note(f, f * rng.uniform(.8, 1.25), d, bend=rng.uniform(-.12, .12)), rng.uniform(.7, 1)))
-        t += d + rng.uniform(.03, .09)
-    for _ in range(rng.integers(4, 8)):
-        f = rng.uniform(4000, 6500)
-        it.append((t, note(f, f * rng.uniform(.7, 1.3), .045), .3))
-        t += .06
-    return seq(it, t + .1)
-
-
-def robin():
-    it, t = [], .02
-    for _ in range(rng.integers(3, 5)):
-        f, k, d = rng.uniform(3000, 7000), rng.integers(2, 8), rng.uniform(.045, .11)
-        for _ in range(k):
-            it.append((t, note(f * 1.1, f * .9, d, trem=.05, tf=rng.uniform(25, 60)), rng.uniform(.5, .9)))
-            t += d + .02
-        t += rng.uniform(.03, .1)
-    return seq(it, t + .1)
-
-
-def woodland(x, dist):
-    """Avstånd: luftens dämpning av diskanten och spridda ekon från stammar."""
-    n = int(.9 * SR)
-    ir = np.zeros(n)
-    k = rng.integers(int(.012 * SR), n, 420)
-    ir[k] = rng.normal(size=420) * np.exp(-k / SR / .2)
-    ir = filt(ir, "low", 5000)
-    ir *= .55 * dist / np.sqrt((ir ** 2).sum())
-    ir[0] = 1
-    return filt(fftconvolve(x, ir), "low", 10500 - 3500 * dist, 1)
-
-
 # ---------- vind ----------
 def noise_loop(n, shape):
     """Periodiskt brus med valfritt spektrum: sömlöst per konstruktion."""
@@ -631,8 +539,6 @@ def build():
     many("made", lambda: mallet([587.33, 880.0], .13), 1, -24, hp=120, trim=-46)
     many("streak", lambda: mallet([587.33, 880.0, 1174.66], .11), 1, -23, hp=120, trim=-46)
     many("missed", lambda: mallet([293.66], .1), 1, -29, hp=80, trim=-40)
-    for nm, fn in (("tit", great_tit), ("chaffinch", chaffinch), ("willow", willow_warbler), ("blackbird", blackbird), ("robin", robin)):
-        many("bird_" + nm, lambda: woodland(fn(), rng.uniform(.35, .9)), 3, -23, hp=900, trim=-40)
     return groups
 
 

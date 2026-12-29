@@ -1,8 +1,10 @@
-import type { SimEvent, SimEventType } from '../physics/types';
+import type { SimEvent, SimEventType, Surface } from '../physics/types';
+import { FOREST, SEA, SEA_LOOP, SURFACES, WINTER, WINTER_LOOP } from './courseSprites';
 import { AMBIENCE_LOOP, SPRITES } from './sprites';
 
 type SpriteName = keyof typeof SPRITES;
 type Point = { readonly x: number; readonly y: number; readonly z: number };
+export type Ambience = 'forest' | 'winter' | 'sea' | 'none';
 export type UiSound = 'grab' | 'release' | 'catch' | 'made' | 'missed' | 'streak';
 
 export interface GameAudioOptions {
@@ -11,6 +13,38 @@ export interface GameAudioOptions {
   /** Egen kontext, t.ex. OfflineAudioContext i tester. */
   context?: BaseAudioContext;
 }
+
+/** Ljudbild som laddas först när banan väljs: en slinga och enstaka läten på bestämda platser. */
+interface Scenery {
+  readonly bed: string;
+  readonly loop: readonly [number, number];
+  readonly events: string;
+  readonly calls: readonly (readonly number[])[];
+  readonly bedGain: number;
+  readonly callGain: number;
+  /** Paus mellan läten: minst, plus slumpad del (s). */
+  readonly rest: readonly [number, number];
+  /** Avstånd och höjd för första lätet, och ökningen per sort (m). */
+  readonly distance: number;
+  readonly spread: number;
+  readonly height: number;
+}
+
+const SCENERY: Readonly<Record<Exclude<Ambience, 'none'>, Scenery>> = {
+  forest: {
+    bed: 'ambience.ogg', loop: AMBIENCE_LOOP, events: 'forest-events.ogg',
+    calls: [FOREST.tit, FOREST.chaffinch, FOREST.blackbird, FOREST.robin],
+    bedGain: 0.1, callGain: 0.75, rest: [3.5, 9], distance: 13, spread: 4, height: 5,
+  },
+  winter: {
+    bed: 'winter.ogg', loop: WINTER_LOOP, events: 'winter-events.ogg', calls: [WINTER.owl],
+    bedGain: 0.15, callGain: 1.8, rest: [45, 70], distance: 45, spread: 0, height: 9,
+  },
+  sea: {
+    bed: 'sea.ogg', loop: SEA_LOOP, events: 'sea-events.ogg', calls: [SEA.gull],
+    bedGain: 0.28, callGain: 1.7, rest: [14, 26], distance: 40, spread: 0, height: 14,
+  },
+};
 
 interface Voice {
   readonly gain: GainNode;
@@ -41,13 +75,20 @@ const HITS: Partial<Record<SimEventType, HitStyle>> = {
 };
 
 const UI_GAIN: Record<UiSound, number> = { grab: 0.22, release: 0.25, catch: 0.5, made: 0.4, missed: 0.4, streak: 0.5 };
-const BIRDS = ['bird_tit', 'bird_chaffinch', 'bird_willow', 'bird_blackbird', 'bird_robin'] as const;
+/** Markljud för de underlag som ligger i surfaces.ogg. Gräset finns i sfx.ogg. */
+const GROUNDS: Readonly<Record<Exclude<Surface, 'grass'>, readonly [readonly number[], readonly number[], readonly number[]]>> = {
+  snow: [SURFACES.snow0, SURFACES.snow1, SURFACES.snow2],
+  rock: [SURFACES.rock0, SURFACES.rock1, SURFACES.rock2],
+  floor: [SURFACES.floor0, SURFACES.floor1, SURFACES.floor2],
+};
+const NO_CALL: readonly number[] = [];
 
 const VOICES = 10;
 const GRAINS = 14;
 const BIRD_VOICES = 2;
 const STEAL_FADE = 0.012;
-const WIND_GAIN = 0.1;
+/** Discen mot en vägg låter som mot golvet, fast svagare. */
+const WALL_GAIN = 0.7;
 
 /** Allt spelljud. Alla metoder är ofarliga före unlock() och innan filerna har laddats. */
 export class GameAudio {
@@ -55,7 +96,7 @@ export class GameAudio {
   private readonly output!: GainNode;
   private readonly dry!: GainNode;
   private readonly wet!: GainNode;
-  private readonly windGain!: GainNode;
+  private bedGain!: GainNode;
   private readonly voices: Voice[] = [];
   private readonly birds: Voice[] = [];
   private readonly grains: { gain: GainNode; end: number }[] = [];
@@ -63,8 +104,18 @@ export class GameAudio {
   private readonly air!: Voice;
   private sfx: AudioBuffer | null = null;
   private bed: AudioBuffer | null = null;
-  private wind: AudioBufferSourceNode | null = null;
+  private bedSource: AudioBufferSourceNode | null = null;
+  private calls: AudioBuffer | null = null;
+  private lastCall: readonly number[] = NO_CALL;
+  private grounds: AudioBuffer | null = null;
+  private groundsRequested = false;
+  /** Räknas upp vid varje byte så att en sen nedladdning för en tidigare bana kastas. */
+  private sceneToken = 0;
+  private convolver!: ConvolverNode;
   private ambienceOn = false;
+  private sceneLoaded = false;
+  private surface: Surface = 'grass';
+  private scene: Ambience = 'forest';
   private unlocked = false;
   private nextBird = 0;
   private nextResume = 0;
@@ -72,11 +123,13 @@ export class GameAudio {
   private splashEnd = 0;
   private splashLevel = 0;
   private grainIndex = 0;
-  private readonly lastPick: Partial<Record<SpriteName, number>> = {};
-  private readonly ready: Promise<void>;
+  private readonly lastPick = new Map<readonly number[], number>();
+  private ready: Promise<void>;
+  private readonly base: string;
 
   constructor(options: GameAudioOptions = {}) {
     let ctx: BaseAudioContext | null = null;
+    this.base = options.baseUrl ?? `${import.meta.env.BASE_URL}audio/`;
     try {
       ctx = options.context ?? new AudioContext({ latencyHint: 'interactive' });
     } catch {
@@ -109,13 +162,13 @@ export class GameAudio {
     this.dry.connect(presence).connect(this.output);
     this.wet = ctx.createGain();
     this.wet.gain.value = 0.5;
-    const convolver = ctx.createConvolver();
+    const convolver = this.convolver = ctx.createConvolver();
     convolver.normalize = false;
     convolver.buffer = outdoorResponse(ctx);
     this.wet.connect(convolver).connect(this.output);
-    this.windGain = ctx.createGain();
-    this.windGain.gain.value = 0;
-    this.windGain.connect(this.output);
+    this.bedGain = ctx.createGain();
+    this.bedGain.gain.value = 0;
+    this.bedGain.connect(this.output);
 
     for (let i = 0; i < VOICES; i++) this.voices.push(this.makeVoice());
     for (let i = 0; i < BIRD_VOICES; i++) this.birds.push(this.makeVoice());
@@ -130,12 +183,11 @@ export class GameAudio {
     grainSend.gain.value = 0.25;
     this.chainPanner.connect(grainSend).connect(this.wet);
 
-    const base = options.baseUrl ?? `${import.meta.env.BASE_URL}audio/`;
-    this.ready = this.load(ctx, base);
+    this.ready = this.fetch(ctx, 'sfx.ogg').then((b) => { this.sfx = b; });
     if (ctx instanceof AudioContext) document.addEventListener('visibilitychange', this.wake);
   }
 
-  /** Klar när alla ljud är avkodade (eller när laddningen misslyckats). */
+  /** Klar när alla hittills begärda ljud är avkodade (eller när laddningen misslyckats). */
   whenReady(): Promise<void> {
     return this.ready;
   }
@@ -184,7 +236,8 @@ export class GameAudio {
 
   /** Slag från simuleringen. made och missed är tysta här; använd ui() för dem. */
   impact(event: SimEvent): void {
-    const style = HITS[event.type];
+    const wall = event.type === 'wall';
+    const style = HITS[wall ? 'ground' : event.type];
     const ctx = this.ctx;
     if (!style || !ctx || !this.sfx || !(event.speed > 0.05)) return;
     const { speed, position } = event;
@@ -203,7 +256,12 @@ export class GameAudio {
         this.splashLevel = level;
       }
     }
-    this.play(name, position, gain * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, level === 2 ? 0.34 : 0.26);
+    if (style === HITS.ground && this.grounds && (wall || this.surface !== 'grass')) {
+      const table = GROUNDS[wall || this.surface === 'grass' ? 'floor' : this.surface][level]!;
+      this.play(this.grounds, table, position, gain * (wall ? WALL_GAIN : 1) * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, 0.3);
+      return;
+    }
+    this.play(this.sfx, SPRITES[name], position, gain * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, level === 2 ? 0.34 : 0.26);
   }
 
   /** Per bildruta med kedjornas rörelseenergi i joule (PuttSimulation.chainEnergy) och kedjornas mitt. */
@@ -263,21 +321,73 @@ export class GameAudio {
     v.source.playbackRate.setTargetAtTime(Math.min(2, 0.5 + 0.035 * speed + 0.025 * turns), now, 0.04);
   }
 
+  /** Väljer markljud. Filen med snö, berg och golv hämtas första gången den behövs. */
+  setSurface(surface: Surface): void {
+    this.surface = surface;
+    const ctx = this.ctx;
+    if (surface === 'grass' || this.groundsRequested || !ctx) return;
+    this.groundsRequested = true;
+    const load = this.fetch(ctx, 'surfaces.ogg').then((b) => {
+      this.grounds = b;
+      if (!b) this.groundsRequested = false; // försök igen vid nästa banbyte
+    });
+    this.ready = Promise.all([this.ready, load]).then(() => undefined);
+  }
+
+  /** Väljer ljudmiljö och efterklang; ambience(true) slår på den. 'none' är inomhus: tyst och med rumsklang. */
+  setAmbience(name: Ambience): void {
+    if (name === this.scene) return;
+    const ctx = this.ctx;
+    const indoorChanged = (name === 'none') !== (this.scene === 'none');
+    this.scene = name;
+    if (!ctx) return;
+    this.sceneToken++;
+    this.sceneLoaded = false;
+    const now = ctx.currentTime;
+    if (this.bedSource) {
+      // Den gamla slingan får tona ut i sin egen nivå medan nästa laddas.
+      this.bedGain.gain.setTargetAtTime(0, now, 0.15);
+      this.bedSource.stop(now + 0.8);
+      this.bedSource = null;
+      this.bedGain = ctx.createGain();
+      this.bedGain.gain.value = 0;
+      this.bedGain.connect(this.output);
+    }
+    for (const v of this.birds) {
+      if (v.end <= now) continue;
+      v.gain.gain.setTargetAtTime(0, now, 0.1);
+      v.source?.stop(now + 0.5);
+      v.end = now + 0.5;
+    }
+    this.bed = this.calls = null;
+    if (indoorChanged) {
+      this.convolver.buffer = name === 'none' ? roomResponse(ctx) : outdoorResponse(ctx);
+    }
+    if (this.ambienceOn) this.fadeBed(ctx);
+  }
+
   ambience(on: boolean): void {
     if (on === this.ambienceOn) return;
     this.ambienceOn = on;
-    const ctx = this.ctx;
-    if (!ctx) return;
-    this.nextBird = ctx.currentTime + 2;
-    if (on) this.startWind(ctx);
-    this.windGain.gain.setTargetAtTime(on ? WIND_GAIN : 0, ctx.currentTime, on ? 0.8 : 0.3);
+    if (this.ctx) this.fadeBed(this.ctx);
+  }
+
+  private fadeBed(ctx: BaseAudioContext): void {
+    const on = this.ambienceOn && this.scene !== 'none';
+    if (on && this.scene !== 'none') {
+      this.nextBird = ctx.currentTime + 2 + 0.2 * SCENERY[this.scene].rest[0];
+      this.loadScene(ctx);
+      this.startBed(ctx);
+    }
+    const level = on && this.scene !== 'none' ? SCENERY[this.scene].bedGain : 0;
+    this.bedGain.gain.setTargetAtTime(level, ctx.currentTime, on ? 0.8 : 0.3);
   }
 
   /** Utan position spelas ljudet mitt i huvudet; ge handens position för grab, release och catch. */
   ui(name: UiSound, position?: Point): void {
     if (!this.ctx || !this.sfx) return;
     const rate = name === 'made' || name === 'missed' || name === 'streak' ? 1 : 1 + (Math.random() - 0.5) * 0.12;
-    if (position) this.play(name, position, UI_GAIN[name], rate, 0.1);
+    if (position) this.play(this.sfx, SPRITES[name], position, UI_GAIN[name], rate, 0.1);
     else this.playFlat(this.ctx, name, UI_GAIN[name], rate);
   }
 
@@ -294,52 +404,66 @@ export class GameAudio {
     }
   };
 
-  private async load(ctx: BaseAudioContext, base: string): Promise<void> {
-    const get = async (file: string): Promise<AudioBuffer | null> => {
-      try {
-        const response = await fetch(base + file);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return await ctx.decodeAudioData(await response.arrayBuffer());
-      } catch (error) {
-        console.warn(`Ljudet ${file} kunde inte laddas`, error);
-        return null;
-      }
-    };
-    await Promise.all([
-      get('sfx.ogg').then((b) => { this.sfx = b; }),
-      get('ambience.ogg').then((b) => { this.bed = b; if (this.ambienceOn) this.startWind(ctx); }),
-    ]);
+  private async fetch(ctx: BaseAudioContext, file: string): Promise<AudioBuffer | null> {
+    try {
+      const response = await fetch(this.base + file);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await ctx.decodeAudioData(await response.arrayBuffer());
+    } catch (error) {
+      console.warn(`Ljudet ${file} kunde inte laddas`, error);
+      return null;
+    }
   }
 
-  private startWind(ctx: BaseAudioContext): void {
-    if (this.wind || !this.bed) return;
-    const [start, length] = AMBIENCE_LOOP;
+  /** Laddar och startar den valda ljudmiljön om den inte redan är laddad. */
+  private loadScene(ctx: BaseAudioContext): void {
+    if (this.scene === 'none' || this.sceneLoaded) return;
+    this.sceneLoaded = true;
+    const token = this.sceneToken;
+    const scenery = SCENERY[this.scene];
+    const bed = this.fetch(ctx, scenery.bed).then((b) => {
+      if (token !== this.sceneToken || !b) return;
+      this.bed = b;
+      if (this.ambienceOn) this.startBed(ctx);
+    });
+    const calls = this.fetch(ctx, scenery.events).then((b) => { if (token === this.sceneToken) this.calls = b; });
+    this.ready = Promise.all([this.ready, bed, calls]).then(() => undefined);
+  }
+
+  private startBed(ctx: BaseAudioContext): void {
+    if (this.bedSource || !this.bed || this.scene === 'none') return;
+    const [start, length] = SCENERY[this.scene].loop;
     const source = ctx.createBufferSource();
     source.buffer = this.bed;
     source.loop = true;
     source.loopStart = start;
     source.loopEnd = start + length;
-    source.connect(this.windGain);
+    source.connect(this.bedGain);
     source.start(ctx.currentTime, start + Math.random() * length);
-    this.wind = source;
+    this.bedSource = source;
   }
 
   private sing(ctx: BaseAudioContext, listener: Point): void {
-    this.nextBird = ctx.currentTime + 3.5 + Math.random() * 9;
-    if (!this.sfx) return;
+    if (this.scene === 'none') return;
+    const { calls, callGain, rest, distance, spread, height } = SCENERY[this.scene];
+    this.nextBird = ctx.currentTime + rest[0] + Math.random() * rest[1];
+    if (!this.calls) return;
     const voice = this.birds.find((v) => v.end < ctx.currentTime);
     if (!voice) return;
     // Varje art håller till i sitt eget träd runt banan.
-    const i = Math.floor(Math.random() * BIRDS.length);
-    const angle = i * 1.257 + 0.5 + Math.random() * 0.25;
-    const distance = 13 + i * 3.5;
-    scratch.x = listener.x + Math.sin(angle) * distance;
-    scratch.y = 5 + i * 1.3;
-    scratch.z = listener.z + Math.cos(angle) * distance;
-    this.start(ctx, voice, BIRDS[i]!, scratch, 0.75 * jitterDb(4), 0.97 + Math.random() * 0.06, 0.5, ctx.currentTime);
+    let i = Math.floor(Math.random() * calls.length);
+    if (calls.length > 1 && calls[i] === this.lastCall) i = (i + 1) % calls.length;
+    const table = this.lastCall = calls[i]!;
+    // En ensam sort får komma från olika håll i bortre halvan; annars ett håll per art.
+    const angle = calls.length > 1 ? i * 1.571 + 0.5 + Math.random() * 0.25 : Math.PI + (Math.random() - 0.5) * 2.4;
+    const away = distance + i * spread;
+    scratch.x = listener.x + Math.sin(angle) * away;
+    scratch.y = height + i * 1.3;
+    scratch.z = listener.z + Math.cos(angle) * away;
+    this.start(ctx, voice, this.calls, table, scratch, callGain * jitterDb(3), 0.98 + Math.random() * 0.04, 0.5, ctx.currentTime);
   }
 
-  private play(name: SpriteName, position: Point, gain: number, rate: number, send: number): void {
+  private play(buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number): void {
     const ctx = this.ctx!;
     const now = ctx.currentTime;
     let voice = this.voices[0]!;
@@ -356,14 +480,13 @@ export class GameAudio {
       voice.source.stop(now + STEAL_FADE);
       when = now + STEAL_FADE;
     }
-    this.start(ctx, voice, name, position, gain, rate, send, when);
+    this.start(ctx, voice, buffer, table, position, gain, rate, send, when);
   }
 
-  private start(ctx: BaseAudioContext, v: Voice, name: SpriteName, position: Point, gain: number, rate: number, send: number, when: number): void {
-    const i = this.pick(name);
-    const table: readonly number[] = SPRITES[name];
+  private start(ctx: BaseAudioContext, v: Voice, buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number, when: number): void {
+    const i = this.pick(table);
     const source = ctx.createBufferSource();
-    source.buffer = this.sfx;
+    source.buffer = buffer;
     source.playbackRate.value = rate;
     source.connect(v.gain);
     v.gain.gain.setValueAtTime(gain, when);
@@ -380,8 +503,8 @@ export class GameAudio {
     const g = this.grains[this.grainIndex]!;
     if (g.end > when) return; // alla korn upptagna: tätare hörs ändå inte
     this.grainIndex = (this.grainIndex + 1) % GRAINS;
-    const i = this.pick(name);
     const table: readonly number[] = SPRITES[name];
+    const i = this.pick(table);
     const rate = 0.86 + Math.random() * 0.26;
     const source = ctx.createBufferSource();
     source.buffer = this.sfx;
@@ -393,8 +516,8 @@ export class GameAudio {
   }
 
   private playFlat(ctx: BaseAudioContext, name: SpriteName, level: number, rate: number): void {
-    const i = this.pick(name);
     const table: readonly number[] = SPRITES[name];
+    const i = this.pick(table);
     const gain = ctx.createGain();
     gain.gain.value = level;
     gain.connect(this.output);
@@ -406,11 +529,11 @@ export class GameAudio {
   }
 
   /** Slumpad variant, aldrig samma två gånger i rad. Ger index i tabellen. */
-  private pick(name: SpriteName): number {
-    const n = SPRITES[name].length / 2;
+  private pick(table: readonly number[]): number {
+    const n = table.length / 2;
     let i = Math.floor(Math.random() * n);
-    if (i === this.lastPick[name]) i = (i + 1) % n;
-    this.lastPick[name] = i;
+    if (i === this.lastPick.get(table)) i = (i + 1) % n;
+    this.lastPick.set(table, i);
     return i * 2;
   }
 
@@ -480,6 +603,36 @@ function outdoorResponse(ctx: BaseAudioContext): AudioBuffer {
     for (let i = Math.floor(rate * 0.015); i < length; i++) {
       low += 0.28 * (random() * 2 - 1 - low);
       data[i]! += 0.011 * low * Math.exp((-i / rate) * 9) * Math.min(1, (length - i) / 2000);
+    }
+  }
+  return buffer;
+}
+
+/** Möblerat vardagsrum: täta tidiga reflexer och en kort svans, cirka 0,35 s till -60 dB. */
+function roomResponse(ctx: BaseAudioContext): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.floor(rate * 0.4);
+  const buffer = ctx.createBuffer(2, length, rate);
+  let seed = 11;
+  const random = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let k = 0; k < 14; k++) {
+      const ms = 2.5 + 2.1 * k + 2 * random();
+      const at = Math.floor(ms * rate / 1000);
+      const level = 0.34 * Math.exp(-ms / 16) * (random() < 0.4 ? -1 : 1);
+      // Tyg och möbler dämpar diskanten mer för varje studs.
+      const soft = 2 + k * 0.6;
+      for (let i = 0; i < 40; i++) data[at + i]! += level / soft * Math.exp(-i / soft);
+    }
+    let low = 0;
+    for (let i = Math.floor(rate * 0.008); i < length; i++) {
+      const t = i / rate;
+      low += (0.5 - 0.35 * Math.min(1, t / 0.3)) * (random() * 2 - 1 - low);
+      data[i]! += 0.03 * low * Math.exp(-t * 19.7) * Math.min(1, (length - i) / 1000);
     }
   }
   return buffer;

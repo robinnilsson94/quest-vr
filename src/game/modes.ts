@@ -1,0 +1,243 @@
+/** Spellägenas regler, utan beroende av grafik. Avstånd i meter, tid i sekunder. */
+export type ModeId = 'classic' | 'ladder' | 'timed';
+
+export const MODES: readonly { id: ModeId; name: string }[] = [
+  { id: 'classic', name: 'Klassisk' },
+  { id: 'ladder', name: 'Stegen' },
+  { id: 'timed', name: 'Tidspress' },
+];
+
+export interface Stat {
+  label: string;
+  value: string;
+}
+
+export interface GameMode {
+  readonly id: ModeId;
+  /** Avståndet som nästa kast ska göras från. I rummet är det bara ett mål. */
+  readonly distance: number;
+  readonly finished: boolean;
+  /** Satta i rad. */
+  readonly streak: number;
+  /** 0 = inget rekord än. */
+  readonly record: number;
+  /** Sant om nästa kast får göras så fort det förra är avgjort. */
+  readonly rapid: boolean;
+  /** Anropas när en disc släpps. */
+  release(): void;
+  /** `from` är det verkliga avståndet i rummet. Returnerar tavlans rubrik. */
+  register(made: boolean, from?: number): string;
+  /** Klockan. Sant om visningen har ändrats. */
+  tick(dt: number, discInAir: boolean): boolean;
+  stats(): readonly Stat[];
+  summary(): string;
+  restart(): void;
+}
+
+export const PUTTS = 20;
+export const MIN_DISTANCE = 3;
+export const MAX_DISTANCE = 15;
+const START = 5;
+
+export function meters(value: number): string {
+  return `${String(value).replace('.', ',')} m`;
+}
+
+/** Avrundar till närmaste halva meter. */
+export function roundDistance(value: number): number {
+  return Math.round(value * 2) / 2;
+}
+
+/** 20 puttar. Sätter du får du avståndet i poäng och backar en meter, annars går du fram en meter. */
+export class Classic implements GameMode {
+  readonly id = 'classic';
+  readonly rapid = false;
+  distance = START;
+  score = 0;
+  thrown = 0;
+  made = 0;
+  streak = 0;
+
+  constructor(public record = 0) {}
+
+  get finished(): boolean {
+    return this.thrown >= PUTTS;
+  }
+
+  release(): void {}
+
+  register(made: boolean, from = this.distance): string {
+    if (this.finished) return '';
+    this.thrown++;
+    if (!made) {
+      this.streak = 0;
+      this.distance = Math.max(MIN_DISTANCE, this.distance - 1);
+      return 'Miss';
+    }
+    this.made++;
+    this.streak++;
+    this.score += from;
+    this.record = Math.max(this.record, this.score);
+    this.distance = Math.min(MAX_DISTANCE, this.distance + 1);
+    const points = String(from).replace('.', ',');
+    return this.streak >= 3 ? `${this.streak} i rad! +${points}` : `Satt! +${points}`;
+  }
+
+  tick(): boolean {
+    return false;
+  }
+
+  stats(): Stat[] {
+    return [
+      { label: 'Poäng', value: String(this.score).replace('.', ',') },
+      { label: 'Putt', value: `${Math.min(this.thrown + 1, PUTTS)}/${PUTTS}` },
+      { label: 'Rekord', value: this.record ? String(this.record).replace('.', ',') : '–' },
+    ];
+  }
+
+  summary(): string {
+    return `Klart! ${String(this.score).replace('.', ',')} p, ${this.made} av ${PUTTS}`;
+  }
+
+  restart(): void {
+    this.distance = START;
+    this.score = this.thrown = this.made = this.streak = 0;
+  }
+}
+
+export const LADDER = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+/** Kortare steg som ryms i ett vardagsrum. */
+export const ROOM_LADDER = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5] as const;
+
+/** Varje steg måste sättas innan nästa. Färst kast vinner. */
+export class Ladder implements GameMode {
+  readonly id = 'ladder';
+  readonly rapid = false;
+  thrown = 0;
+  streak = 0;
+  private step = 0;
+
+  constructor(public record = 0, private readonly steps: readonly number[] = LADDER) {}
+
+  get distance(): number {
+    return this.steps[Math.min(this.step, this.steps.length - 1)]!;
+  }
+
+  get finished(): boolean {
+    return this.step >= this.steps.length;
+  }
+
+  release(): void {}
+
+  register(made: boolean, from = this.distance): string {
+    if (this.finished) return '';
+    this.thrown++;
+    if (!made) {
+      this.streak = 0;
+      return 'Miss, försök igen';
+    }
+    if (from < this.distance) return `För nära! Backa till ${meters(this.distance)}`;
+    this.streak++;
+    this.step++;
+    if (!this.finished) return `Satt! Nu ${meters(this.distance)}`;
+    this.record = this.record ? Math.min(this.record, this.thrown) : this.thrown;
+    return this.summary();
+  }
+
+  tick(): boolean {
+    return false;
+  }
+
+  stats(): Stat[] {
+    return [
+      // I rummet går spelaren själv till rätt avstånd och behöver se målet.
+      this.steps === ROOM_LADDER
+        ? { label: 'Mål', value: meters(this.distance) }
+        : { label: 'Steg', value: `${Math.min(this.step + 1, this.steps.length)}/${this.steps.length}` },
+      { label: 'Kast', value: String(this.thrown) },
+      { label: 'Rekord', value: this.record ? String(this.record) : '–' },
+    ];
+  }
+
+  summary(): string {
+    return `Klart på ${this.thrown} kast!`;
+  }
+
+  restart(): void {
+    this.step = this.thrown = this.streak = 0;
+  }
+}
+
+export const TIME_LIMIT = 60;
+
+/** Sätt så många som möjligt på 60 sekunder. Klockan startar vid första kastet. */
+export class Timed implements GameMode {
+  readonly id = 'timed';
+  readonly rapid = true;
+  readonly distance = START;
+  finished = false;
+  made = 0;
+  thrown = 0;
+  streak = 0;
+  private left = TIME_LIMIT;
+  private running = false;
+
+  constructor(public record = 0) {}
+
+  get secondsLeft(): number {
+    return Math.ceil(this.left);
+  }
+
+  release(): void {
+    if (!this.finished) this.running = true;
+  }
+
+  register(made: boolean): string {
+    if (this.finished) return '';
+    this.thrown++;
+    if (!made) {
+      this.streak = 0;
+      return 'Miss';
+    }
+    this.made++;
+    this.streak++;
+    this.record = Math.max(this.record, this.made);
+    return this.streak >= 3 ? `${this.streak} i rad!` : 'Satt!';
+  }
+
+  /** En disc som redan är i luften när tiden tar slut får räknas. */
+  tick(dt: number, discInAir: boolean): boolean {
+    if (!this.running) return false;
+    const before = this.secondsLeft;
+    this.left = Math.max(0, this.left - dt);
+    if (this.left === 0 && !discInAir) {
+      this.running = false;
+      this.finished = true;
+      return true;
+    }
+    return this.secondsLeft !== before;
+  }
+
+  stats(): Stat[] {
+    return [
+      { label: 'Tid', value: `${this.secondsLeft} s` },
+      { label: 'Satta', value: `${this.made}/${this.thrown}` },
+      { label: 'Rekord', value: this.record ? String(this.record) : '–' },
+    ];
+  }
+
+  summary(): string {
+    return `Tiden ute! ${this.made} satta`;
+  }
+
+  restart(): void {
+    this.left = TIME_LIMIT;
+    this.finished = this.running = false;
+    this.made = this.thrown = this.streak = 0;
+  }
+}
+
+export function createMode(id: ModeId, record: number, room: boolean): GameMode {
+  if (id === 'ladder') return new Ladder(record, room ? ROOM_LADDER : LADDER);
+  return id === 'timed' ? new Timed(record) : new Classic(record);
+}

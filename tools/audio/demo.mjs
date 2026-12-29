@@ -22,11 +22,11 @@ const server = createServer((req, res) => {
     const body = Buffer.concat(chunks);
     if (req.url === '/') return res.setHeader('content-type', 'text/html').end('<!doctype html><script type="module" src="/demo.js"></script>');
     if (req.url === '/demo.js') return res.setHeader('content-type', 'text/javascript').end(code);
-    if (/^\/audio\/\w+\.ogg$/.test(req.url)) return res.end(readFileSync(join(root, 'public', req.url)));
+    if (/^\/audio\/[\w-]+\.ogg$/.test(req.url)) return res.end(readFileSync(join(root, 'public', req.url)));
     if (req.url === '/log') console.log(body.toString());
     const save = /^\/save\/([\w-]+)$/.exec(req.url);
     if (save) spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', '-', '-c:a', 'pcm_s16le', join(out, save[1] + '.wav')], { input: body });
-    if (req.url === '/nope/sfx.ogg' || req.url === '/nope/ambience.ogg') res.statusCode = 404;
+    if (req.url.startsWith('/nope/')) res.statusCode = 404;
     res.end();
     if (req.url === '/done') { chrome.kill(); server.close(); process.exit(body.length ? 1 : 0); }
   });

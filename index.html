@@ -14,19 +14,32 @@
         font: 16px/1.4 system-ui, sans-serif; color: #e8eef7; text-align: center;
         pointer-events: none; text-shadow: 0 1px 4px #000;
       }
-      #enter {
-        min-width: 240px; padding: 20px 40px; border: 0; border-radius: 12px;
+      #buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+      #buttons button {
+        min-width: 260px; padding: 20px 32px; border: 0; border-radius: 12px;
         font: 600 22px system-ui, sans-serif; background: #ffb454; color: #101826; cursor: pointer; pointer-events: auto;
       }
-      #enter:disabled { background: #3a4659; color: #aab6c8; cursor: default; }
-      #enter:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+      #buttons #enter-ar { background: #e8eef7; }
+      #buttons button:disabled { background: #3a4659; color: #aab6c8; cursor: default; }
+      button:focus-visible, label:focus-within { outline: 3px solid #fff; outline-offset: 3px; }
+      #courses { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; border: 0; }
+      #courses legend { padding: 0 0 6px; margin: 0 auto; }
+      #courses label {
+        padding: 12px 20px; border-radius: 10px; background: #101826d9; cursor: pointer; pointer-events: auto; text-shadow: none;
+      }
+      #courses label:has(:checked) { background: #e8eef7; color: #101826; font-weight: 600; }
+      #courses input { position: absolute; opacity: 0; pointer-events: none; }
       #status { margin: 0; }
     </style>
   </head>
   <body>
     <div id="ui">
-      <button id="enter" type="button" disabled>Enter VR</button>
-      <p id="status" role="status">Laddar banan …</p>
+      <fieldset id="courses"><legend>Bana</legend></fieldset>
+      <div id="buttons">
+        <button id="enter" type="button" disabled>Spela på bana</button>
+        <button id="enter-ar" type="button" disabled>Spela i vardagsrummet</button>
+      </div>
+      <p id="status" role="status">Laddar …</p>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

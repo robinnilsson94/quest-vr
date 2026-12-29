@@ -1,16 +1,17 @@
 /** Kör den riktiga fysiken och skriver ljudhändelser som JSON (används av demo.mjs). */
 import { Vector3 } from 'three';
-import { DISCS, PuttSimulation, solvePutt } from '../../src/physics';
+import { DISCS, PuttSimulation, solvePutt, type Surface } from '../../src/physics';
 
 export interface TraceFrame { t: number; energy: number; pos: number[]; speed: number; spin: number; flying: boolean }
-export interface Trace { name: string; events: { t: number; type: string; pos: number[]; speed: number }[]; frames: TraceFrame[] }
+export interface Trace { name: string; surface: Surface; events: { t: number; type: string; pos: number[]; speed: number }[]; frames: TraceFrame[] }
 
-export function run(name: string, target: Vector3, speed?: number, distance = 6): Trace {
+export function run(name: string, target: Vector3, speed?: number, distance = 6, surface: Surface = 'grass'): Trace {
   const spec = Object.values(DISCS)[0]!;
   const sim = new PuttSimulation(spec);
+  sim.surface = surface;
   const start = 0.8;
   sim.release(solvePutt(new Vector3(0.1, 1.35, distance), spec, sim.wind, { target, speed }));
-  const out: Trace = { name, events: [], frames: [] };
+  const out: Trace = { name, surface, events: [], frames: [] };
   let t = start;
   const r = (v: number): number => Math.round(v * 1000) / 1000;
   sim.onEvent((e) => out.events.push({ t: r(t), type: e.type, pos: e.position.toArray().map(r), speed: r(e.speed) }));
@@ -30,5 +31,8 @@ export function traces(): Trace[] {
     run('band', new Vector3(0.03, 1.4, 0.1)),
     run('hard', new Vector3(0.03, 1.1, 0), 13, 9),
     run('air', new Vector3(0.75, 1.0, 0)),
+    run('snow', new Vector3(0.75, 1.0, 0), undefined, 6, 'snow'),
+    run('rock', new Vector3(0.75, 1.0, 0), undefined, 6, 'rock'),
+    run('floor', new Vector3(0.75, 1.0, 0), undefined, 6, 'floor'),
   ];
 }

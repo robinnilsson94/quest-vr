@@ -1,1 +1,1 @@
-export { GameAudio, type GameAudioOptions, type UiSound } from './GameAudio';
+export { GameAudio, type Ambience, type GameAudioOptions, type UiSound } from './GameAudio';

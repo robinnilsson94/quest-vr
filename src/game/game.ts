@@ -1,38 +1,54 @@
 import {
-  CanvasTexture, DirectionalLight, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry,
-  BackSide, Vector3, type Object3D, type Scene, type WebGLRenderer,
+  BackSide, CanvasTexture, Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry,
+  Quaternion, Ray, Scene, SphereGeometry, Vector3, type Camera, type Object3D, type WebGLRenderer,
 } from 'three';
-import type { GameAudio } from '../audio';
-import type { BasketView, DiscView } from '../basket';
+import type { Ambience, GameAudio } from '../audio';
+import { BASKET_STYLES, DISC_DESIGNS, type BasketView, type DiscView } from '../basket';
 import type { PutterCharacter } from '../human';
-import { DISCS, PuttSimulation, solvePutt, type DiscState } from '../physics';
-import { SUN_DIRECTION, groundHeight } from '../world/index';
-import { Hands, pulse, type HandInput } from './hands';
-import { Round } from './round';
+import { DISCS, PuttSimulation, solvePutt, type DiscState, type Surface } from '../physics';
+import { COURSES, type CourseId } from '../world/courses';
+import { pointOnFloor, RoomPlacer } from './ar';
+import { aimRay, Hands, pulse, showBeam, type HandInput } from './hands';
+import { Menu, type MenuRow } from './menu';
+import { createMode, meters, MODES, roundDistance, type GameMode } from './modes';
+import { Label } from './panel';
 import { Scoreboard } from './scoreboard';
-import type { Assist } from './throwTracker';
+import { clampPower, loadSettings, markShown, readRecord, saveRecord, saveSettings, wasShown, type WindLevel } from './settings';
 
 const CHAIN_CENTER = new Vector3(0, 1.05, 0);
-const DISC_LIST = [
-  { spec: DISCS.stable, color: 0xf2f0e6 },
-  { spec: DISCS.understable, color: 0x35b6e8 },
-  { spec: DISCS.overstable, color: 0xf2622e },
+const FLIGHTS = [
+  { spec: DISCS.stable, name: 'Stabil' },
+  { spec: DISCS.understable, name: 'Understabil' },
+  { spec: DISCS.overstable, name: 'Överstabil' },
 ] as const;
 const FRIEND_COLOR = 0xf6c62d;
 const FADE_TIME = 0.22;
-const RECORD_KEY = 'quest-vr-rekord';
-const POWER_KEY = 'quest-vr-kraft';
 /** Handen rör sig långsammare utan discens tyngd, så farten skalas. 100 % på tavlan motsvarar detta. */
 const BASE_POWER = 1.6;
 const MAX_ON_GROUND = 6;
-const [SUN_X, SUN_Y, SUN_Z] = SUN_DIRECTION;
-const HINT = 'Håll in greppet, svinga mot korgen och släpp\nB/Y: visa putt   A/X: hjälp   Spak: ↔ disc  ↕ kraft';
+const WIND: Record<WindLevel, readonly [number, number]> = { av: [0, 0], lätt: [0.3, 2.2], hård: [3, 6] };
+const HINT = 'Håll in greppet, svinga och släpp\nA/X: meny   B/Y: visa putt   Spak: disc, kraft';
+const TIP_COURSE = 'Håll in greppet, svinga mot korgen, släpp\nA eller X öppnar menyn';
+const TIP_ROOM = 'Håll in greppet, svinga mot korgen, släpp\nHåll B/Y och peka på golvet: flytta korgen';
 
-type Phase = 'ready' | 'flight' | 'result' | 'fadeOut' | 'fadeIn' | 'finished';
+type Phase = 'ready' | 'flight' | 'result' | 'fadeOut' | 'fadeIn' | 'finished' | 'loading' | 'placing';
 type Thrower = 'player' | 'friend';
 
-export interface GameParts {
+/** Det som skiljer en bana från en annan, och från vardagsrummet. */
+export interface Place {
+  id: CourseId | 'room';
   scene: Scene;
+  sun: DirectionalLight;
+  sunDirection: readonly [number, number, number];
+  bakedBasketShadow: boolean;
+  exposure: number;
+  surface: Surface;
+  ambience: Ambience;
+  groundHeight(x: number, z: number): number;
+  update(time: number, wind: Vector3, camera: Camera): void;
+}
+
+export interface GameParts {
   renderer: WebGLRenderer;
   camera: PerspectiveCamera;
   rig: Group;
@@ -41,44 +57,65 @@ export interface GameParts {
   discs: DiscView;
   friend: PutterCharacter;
   audio: GameAudio;
-  /** Ger medspelaren en riktig skugga på marken. */
-  sun: DirectionalLight;
   shadows: boolean;
+  /** Spelaren har valt en bana i menyn. */
+  onCourse(id: CourseId): void;
 }
 
 const position = new Vector3();
 const forward = new Vector3();
 const upward = new Vector3();
 const spare = new Vector3();
+const target = new Vector3();
 const rotation = new Quaternion();
+const turn = new Quaternion();
 const scale = new Vector3();
+const ray = new Ray();
 
 export class Game {
   readonly wind = new Vector3();
   readonly simulation = new PuttSimulation(DISCS.stable);
-  readonly round = new Round(readNumber(RECORD_KEY, 0));
+  readonly settings = loadSettings();
+  private mode: GameMode;
+  private place: Place | null = null;
+  /** Tom scen som visas medan en bana laddas. */
+  private readonly lobby = new Scene();
+  private readonly placer: RoomPlacer;
   private readonly board = new Scoreboard();
+  private readonly menu: Menu;
+  private readonly label = new Label();
   private readonly fade: Mesh<SphereGeometry, MeshBasicMaterial>;
   private readonly shadow: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private readonly ground: { mesh: Object3D; inBasket: boolean }[] = [];
   private readonly friendDisc: Object3D;
-  private phase: Phase = 'ready';
+  private readonly templates = new Map<string, Object3D>();
+  private readonly head = new Vector3(0, 1.65, 0);
+  private readonly gaze = new Vector3(0, 0, -1);
+  private phase: Phase = 'loading';
+  /** Väntar på att skärmen ska bli svart inför en laddning. */
+  private waiting: (() => void) | null = null;
+  private afterFade: () => void = () => this.arrange();
   private thrower: Thrower = 'player';
   private timer = 0;
-  private discIndex = 0;
-  private assist: Assist = 'lätt';
-  private power = Math.min(1.8, Math.max(0.6, readNumber(POWER_KEY, 1)));
+  private releaseDistance = 0;
+  private shownDistance = 0;
   private holder: HandInput | null = null;
   private held: Object3D | null = null;
   private flying: Object3D | null = null;
+  private pointer: HandInput | null = null;
   private headline = 'Välkommen!';
   private fps = 0;
+  private boardDirty = true;
 
   constructor(private readonly parts: GameParts) {
-    const { scene, camera, friend, basket, discs } = parts;
-    scene.add(parts.rig, basket.group, friend.group, this.board.group);
-    // Banan har redan korgens skugga inbakad i marken.
-    basket.shadow.visible = false;
+    const { rig, camera, friend, discs, basket, renderer, shadows } = parts;
+    this.mode = this.newMode();
+    this.lobby.background = new Color(0x0c1420);
+    this.lobby.add(rig, new HemisphereLight(0xdfe8ff, 0x3a3f4a, 2));
+    this.label.hide();
+    rig.add(this.label.mesh);
+    this.menu = new Menu(rig);
+    this.placer = new RoomPlacer(renderer, rig);
 
     this.fade = new Mesh(
       new SphereGeometry(0.2, 12, 8),
@@ -94,95 +131,229 @@ export class Game {
       new MeshBasicMaterial({ color: 0x10180a, map: null, alphaMap: softCircle(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }),
     );
     this.shadow.visible = false;
-    scene.add(this.shadow);
 
     this.friendDisc = discs.create(FRIEND_COLOR);
-    this.friendDisc.castShadow = parts.shadows;
-    if (parts.shadows) {
-      friend.group.traverse((object) => (object.castShadow = object instanceof Mesh));
-      parts.sun.castShadow = true;
-      parts.sun.shadow.mapSize.set(1024, 1024);
-      parts.sun.shadow.bias = -0.002;
-      Object.assign(parts.sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 16 });
-    }
+    this.friendDisc.castShadow = shadows;
+    friend.group.traverse((object) => (object.castShadow = shadows && object instanceof Mesh));
     friend.discSocket.add(this.friendDisc);
     friend.onRelease((socket) => this.friendThrow(socket));
 
+    if (this.settings.basket) basket.setStyle(this.settings.basket);
     this.simulation.onEvent((event) => {
       if (event.type === 'made' || event.type === 'missed') this.decide(event.type === 'made');
       else parts.audio.impact(event);
     });
-    this.arrange();
+  }
+
+  /** Scenen som ska ritas just nu. */
+  get scene(): Scene {
+    return this.phase === 'loading' || !this.place ? this.lobby : this.place.scene;
   }
 
   get spec() {
-    return DISC_LIST[this.discIndex]!.spec;
+    return FLIGHTS[this.settings.flight]!.spec;
   }
 
   get canThrow(): boolean {
-    return this.phase === 'ready' && !this.held;
+    return this.phase === 'ready' && !this.held && !this.menu.isOpen && !this.pointer;
+  }
+
+  private get canOpenMenu(): boolean {
+    return !this.held && this.phase !== 'loading' && this.phase !== 'placing' && this.phase !== 'fadeOut';
+  }
+
+  private get inRoom(): boolean {
+    return this.place?.id === 'room';
   }
 
   setFps(fps: number): void {
     if (Math.abs(fps - this.fps) < 2) return;
     this.fps = fps;
-    this.draw();
+    this.boardDirty = true;
+  }
+
+  /** Tonar till svart och visar texten. Löftet uppfylls när banan inte längre syns. */
+  startLoading(text: string): Promise<void> {
+    this.dropHeld();
+    this.closeMenu();
+    this.label.hide();
+    return new Promise((resolve) => {
+      this.waiting = resolve;
+      const show = (): void => {
+        this.phase = 'loading';
+        this.fade.visible = false;
+        this.closeMenu();
+        this.lobby.add(this.parts.rig);
+        this.inFront(this.label.mesh, 1.7, 0);
+        this.label.show(text);
+        this.waiting = null;
+        resolve();
+      };
+      if (this.phase === 'loading') return show();
+      this.afterFade = show;
+      this.beginFade();
+    });
+  }
+
+  /** Flyttar korg, medspelare och tavla till en ny plats. Spelet börjar först vid `begin`. */
+  enter(place: Place): void {
+    const { basket, discs, friend, renderer, audio, shadows } = this.parts;
+    const changed = place.id !== this.place?.id;
+    this.place = place;
+    const room = place.id === 'room';
+    place.scene.add(basket.group, friend.group, this.board.group, this.shadow, this.placer.marker);
+    renderer.toneMappingExposure = place.exposure;
+    renderer.shadowMap.enabled = room || shadows;
+    basket.shadow.visible = !room && !place.bakedBasketShadow;
+    basket.group.traverse((object) => {
+      if (object instanceof InstancedMesh) object.castShadow = room;
+    });
+    const evening = place.id === 'winter';
+    basket.setGlow(evening ? 1 : 0);
+    discs.setGlow(evening ? 1 : 0.1);
+    friend.group.visible = !room;
+    this.board.setRoom(room);
+    if (!room && shadows) {
+      place.sun.castShadow = true;
+      place.sun.shadow.mapSize.set(1024, 1024);
+      place.sun.shadow.bias = -0.002;
+      Object.assign(place.sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 16 });
+      place.sun.shadow.camera.updateProjectionMatrix();
+    }
+    this.simulation.surface = place.surface;
+    this.simulation.walls.length = 0;
+    audio.setSurface(place.surface);
+    audio.setAmbience(place.ambience);
+    this.clearDiscs();
+    if (changed) this.mode = this.newMode();
+    this.arrange();
+  }
+
+  /** Lämnar laddningen och börjar spela på platsen från `enter`. */
+  begin(headline = this.mode.finished ? 'Ny runda' : 'Välkommen!'): void {
+    if (!this.place) return;
+    this.waiting?.();
+    this.waiting = null;
+    if (this.mode.finished) this.mode.restart();
+    this.place.scene.add(this.parts.rig);
+    this.label.hide();
+    this.headline = headline;
+    this.boardDirty = true;
+    this.timer = 0;
+    if (this.inRoom) {
+      // Korgen ställs ut så fort headsetet vet var spelaren är.
+      this.phase = 'placing';
+      this.fade.visible = false;
+      this.placer.reset();
+      this.parts.basket.group.visible = this.board.group.visible = false;
+      return;
+    }
+    this.phase = 'fadeIn';
+    this.fade.visible = true;
+    this.fade.material.opacity = 1;
+    if (this.parts.renderer.xr.isPresenting) this.showTip();
+  }
+
+  /** Ett headset har tagits på eller av. */
+  sessionChanged(presenting: boolean): void {
+    this.dropHeld();
+    this.closeMenu();
+    this.cancelPointer();
+    this.placer.reset();
+    this.parts.basket.group.visible = this.board.group.visible = true;
+    if (this.phase === 'loading') return;
+    if (presenting) this.showTip();
+    else this.label.hide();
   }
 
   update(time: number, dt: number): void {
     const { hands, audio, friend, basket, camera, renderer } = this.parts;
+    const view = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+    view.matrixWorld.decompose(this.head, rotation, scale);
+    this.gaze.set(0, 0, -1).applyQuaternion(rotation);
     hands.update();
+
+    if (this.phase === 'placing' && renderer.xr.isPresenting && this.placer.start()) {
+      this.parts.basket.group.visible = this.board.group.visible = true;
+      this.phase = 'ready';
+      this.showTip();
+    }
+    if (this.inRoom && this.phase !== 'loading') {
+      this.placer.update();
+      this.followPlayer();
+    }
     for (const input of hands.all) this.handle(input, time, dt);
 
     this.simulation.step(dt);
     friend.update(dt);
     this.followFlight();
-    basket.update(this.simulation.chains, renderer.xr.isPresenting ? renderer.xr.getCamera() : camera);
+    basket.update(this.simulation.chains, view);
+    if (this.mode.tick(this.menu.isOpen ? 0 : dt, this.phase === 'flight')) {
+      this.boardDirty = true;
+      if (this.mode.finished) this.finish();
+    }
     this.advance(dt);
+    if (this.boardDirty) this.draw();
 
-    const view = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
-    view.matrixWorld.decompose(position, rotation, scale);
-    audio.setListener(position, forward.set(0, 0, -1).applyQuaternion(rotation), upward.set(0, 1, 0).applyQuaternion(rotation));
+    audio.setListener(this.head, forward.copy(this.gaze), upward.set(0, 1, 0).applyQuaternion(rotation));
     audio.chainMotion(this.simulation.chainEnergy, CHAIN_CENTER);
     const { state } = this.simulation;
     const inAir = this.simulation.status === 'flying' && state.velocity.lengthSq() > 1;
     audio.discAir(inAir ? state.velocity.length() : 0, inAir ? state.angularVelocity.length() : 0, inAir ? state.position : null);
   }
 
+  /** Uppdaterar banans egna rörelser. */
+  updatePlace(time: number): void {
+    if (this.phase !== 'loading') this.place?.update(time, this.wind, this.parts.camera);
+  }
+
   /** Startar ett kast. Används av händerna, musen på webbsidan och medspelaren. */
   throwDisc(state: DiscState, thrower: Thrower): void {
-    const { discs, scene, audio } = this.parts;
+    const { audio } = this.parts;
+    if (!this.place) return;
+    this.park();
     this.removeBasketDiscs();
-    this.simulation.setSpec(thrower === 'player' ? this.spec : DISCS.stable);
+    if (this.inRoom) {
+      this.placer.readWalls();
+      this.simulation.walls = this.placer.walls;
+    }
+    const player = thrower === 'player';
+    this.simulation.setSpec(player ? this.spec : DISCS.stable);
     this.simulation.release(state);
-    this.flying = discs.create(thrower === 'player' ? DISC_LIST[this.discIndex]!.color : FRIEND_COLOR);
-    this.flying.castShadow = false; // skuggan ritas som en egen fläck
-    scene.add(this.flying);
+    this.flying = player ? this.createDisc() : this.friendDisc.clone();
+    this.flying.castShadow = this.inRoom; // på banan ritas skuggan som en egen fläck
+    this.flying.visible = true;
+    this.place.scene.add(this.flying);
     this.thrower = thrower;
+    this.releaseDistance = this.inRoom ? roundDistance(Math.hypot(this.head.x, this.head.z)) : this.mode.distance;
+    if (player) this.mode.release();
     this.phase = 'flight';
     this.timer = 0;
+    this.label.hide();
+    if (this.parts.renderer.xr.isPresenting) markShown(this.inRoom ? 'rum' : 'bana');
     audio.ui('release', state.position);
   }
 
+  /** Byter till en disc som flyger annorlunda. */
   nextDisc(step: number): void {
     if (this.phase !== 'ready' || this.held) return;
-    this.discIndex = (this.discIndex + step + DISC_LIST.length) % DISC_LIST.length;
-    this.draw();
+    this.settings.flight = (this.settings.flight + step + FLIGHTS.length) % FLIGHTS.length;
+    this.changed();
   }
 
   toggleAssist(): void {
-    this.assist = this.assist === 'av' ? 'lätt' : 'av';
-    this.draw();
+    this.settings.assist = this.settings.assist === 'av' ? 'lätt' : 'av';
+    this.changed();
   }
 
   private changePower(step: number): void {
-    this.power = Math.min(1.8, Math.max(0.6, this.power + step));
-    saveNumber(POWER_KEY, this.power);
-    this.draw();
+    this.settings.power = clampPower(this.settings.power + step);
+    this.changed();
   }
 
   demonstrate(): void {
-    if (!this.canThrow || this.parts.friend.action === 'putt') return;
+    if (this.inRoom || !this.canThrow || this.parts.friend.action === 'putt') return;
+    this.park();
     this.removeBasketDiscs();
     this.friendDisc.visible = true;
     this.parts.friend.play('putt');
@@ -192,46 +363,214 @@ export class Game {
   }
 
   private handle(input: HandInput, time: number, dt: number): void {
-    const { audio, discs } = this.parts;
-    if (input.lower) this.toggleAssist();
-    if (input.upper) this.demonstrate();
-    if (input.stickX) this.nextDisc(input.stickX);
-    if (input.stickY) this.changePower(input.stickY * 0.05);
+    const { audio } = this.parts;
+    if (input.lower && this.canOpenMenu) this.toggleMenu();
+    // Avtryckaren som stänger menyn ska inte också ta upp en disc.
+    const inMenu = this.menu.isOpen;
+    if (inMenu) {
+      this.usePointer(input);
+    } else if (this.inRoom) {
+      this.moveBasket(input);
+    } else if (input.upper) {
+      this.demonstrate();
+    }
+    if (!inMenu) {
+      if (input.stickX) this.nextDisc(input.stickX);
+      if (input.stickY) this.changePower(input.stickY * 0.05);
 
-    if (input.pressed && this.phase === 'finished') {
-      this.round.restart();
-      this.headline = 'Ny runda';
-      this.beginFade();
-    } else if (input.pressed && this.canThrow) {
-      this.removeBasketDiscs();
-      this.holder = input;
-      this.held = discs.create(DISC_LIST[this.discIndex]!.color);
-      input.hand.discSocket.add(this.held);
-      input.tracker.reset();
-      input.space.getWorldPosition(position);
-      audio.ui('grab', position);
-      pulse(input, 0.4, 25);
+      if (input.pressed && this.phase === 'finished') {
+        this.newRound();
+      } else if (input.pressed && this.canThrow) {
+        if (!this.mode.rapid) this.removeBasketDiscs();
+        this.holder = input;
+        this.held = this.createDisc();
+        input.hand.discSocket.add(this.held);
+        input.tracker.reset();
+        input.space.getWorldPosition(position);
+        audio.ui('grab', position);
+        pulse(input, 0.4, 25);
+      }
     }
 
     if (this.holder === input && this.held) {
       input.hand.discSocket.updateWorldMatrix(true, false);
       if (input.gamepad) input.tracker.add(time, input.hand.discSocket.matrixWorld);
       if (input.released || !input.gamepad) {
-        const state = input.gamepad ? input.tracker.release(input.side, this.spec, this.wind, this.assist, this.power * BASE_POWER) : null;
-        this.held.removeFromParent();
-        this.held = this.holder = null;
-        if (state) {
+        const { assist, power } = this.settings;
+        const state = input.gamepad ? input.tracker.release(input.side, this.spec, this.wind, assist, power * BASE_POWER) : null;
+        this.dropHeld();
+        // Tiden kan ha tagit slut medan discen hölls.
+        if (state && this.phase === 'ready') {
           this.throwDisc(state, 'player');
           pulse(input, 0.8, 30);
         }
       }
     }
-    const target = this.holder === input ? 1 : input.squeezing ? 0.6 : 0;
-    input.pose += (target - input.pose) * Math.min(1, dt * 28);
-    input.hand.setPose(input.pose, 0);
+    const pointing = this.menu.isOpen || this.pointer === input;
+    const grip = this.holder === input ? 1 : input.squeezing && !pointing ? 0.6 : 0;
+    input.pose += (grip - input.pose) * Math.min(1, dt * 28);
+    input.hand.setPose(input.pose, pointing ? 1 : 0);
+  }
+
+  private dropHeld(): void {
+    if (this.held) this.held.removeFromParent();
+    this.held = this.holder = null;
+  }
+
+  private toggleMenu(): void {
+    this.parts.audio.ui('grab');
+    if (this.menu.isOpen) return this.closeMenu();
+    this.cancelPointer();
+    this.label.hide();
+    this.fillMenu();
+    const { rig } = this.parts;
+    rig.updateMatrixWorld();
+    rig.worldToLocal(position.copy(this.head));
+    forward.copy(this.gaze).transformDirection(rig.matrixWorld.clone().invert());
+    this.menu.open(position, forward);
+  }
+
+  private closeMenu(): void {
+    this.menu.close();
+    for (const input of this.parts.hands.all) showBeam(input, 0);
+  }
+
+  private usePointer(input: HandInput): void {
+    if (!input.gamepad) return;
+    const hand = input.side === 'left' ? 0 : 1;
+    const { distance, entered } = this.menu.point(hand, aimRay(input, ray));
+    showBeam(input, distance || 0.6, distance > 0);
+    if (entered) pulse(input, 0.2, 12);
+    if (input.trigger && this.menu.select(hand)) {
+      pulse(input, 0.5, 25);
+      this.parts.audio.ui('grab');
+    }
+  }
+
+  /** Håll B/Y och peka på golvet. Korgen flyttas när knappen släpps. */
+  private moveBasket(input: HandInput): void {
+    if (input.upper && this.canThrow) {
+      this.pointer = input;
+      this.label.hide();
+    }
+    if (this.pointer !== input) return;
+    aimRay(input, ray);
+    pointOnFloor(ray.origin, ray.direction, this.head, target);
+    const { marker } = this.placer;
+    marker.position.x = target.x;
+    marker.position.z = target.z;
+    marker.visible = true;
+    showBeam(input, ray.origin.distanceTo(marker.position));
+    if (!input.upperHeld || !input.gamepad) {
+      const place = input.upperReleased && input.gamepad;
+      this.cancelPointer();
+      if (!place) return;
+      this.park();
+      this.clearDiscs();
+      this.placer.moveTo(target);
+      pulse(input, 0.6, 35);
+    }
+  }
+
+  private cancelPointer(): void {
+    if (this.pointer) showBeam(this.pointer, 0);
+    this.pointer = null;
+    this.placer.marker.visible = false;
+  }
+
+  private fillMenu(): void {
+    const { settings } = this;
+    const choose = <K extends 'wind' | 'assist' | 'flight'>(key: K, value: (typeof settings)[K], text: string) => ({
+      text, selected: settings[key] === value, action: () => { settings[key] = value; if (key === 'wind') this.newWind(); this.changed(); },
+    });
+    const rows: MenuRow[] = [];
+    if (this.inRoom) {
+      rows.push({
+        label: 'Korgen',
+        options: [{ text: 'Ställ framför mig', action: () => { this.closeMenu(); this.park(); this.clearDiscs(); this.placer.start(); } }],
+      });
+    } else {
+      rows.push({
+        label: 'Bana',
+        options: COURSES.map(({ id, name }) => ({
+          text: name, selected: this.place?.id === id, action: () => { if (this.place?.id !== id) this.parts.onCourse(id); },
+        })),
+      });
+    }
+    rows.push({ label: 'Spel', options: MODES.map(({ id, name }) => ({ text: name, selected: this.mode.id === id, action: () => this.setMode(id) })) });
+    const index = Math.max(0, DISC_DESIGNS.findIndex(({ id }) => id === settings.design));
+    const design = DISC_DESIGNS[index]!;
+    const step = (by: number) => () => {
+      settings.design = DISC_DESIGNS[(index + by + DISC_DESIGNS.length) % DISC_DESIGNS.length]!.id;
+      this.changed();
+    };
+    const swatch = `#${new Color(design.color).getHexString()}`;
+    rows.push({ label: 'Disc', options: [{ text: '◀', action: step(-1) }, { text: design.name, weight: 5, swatch }, { text: '▶', action: step(1) }] });
+    rows.push({ label: 'Flykt', options: FLIGHTS.map(({ name }, i) => choose('flight', i, name)) });
+    const style = settings.basket || BASKET_STYLES[0]!.id;
+    rows.push({
+      label: 'Korg',
+      options: BASKET_STYLES.map(({ id, name }) => ({
+        text: name, weight: 3 + name.length, selected: id === style,
+        action: () => { settings.basket = id; this.parts.basket.setStyle(id); this.changed(); },
+      })),
+    });
+    if (!this.inRoom) rows.push({ label: 'Vind', options: [choose('wind', 'av', 'Av'), choose('wind', 'lätt', 'Lätt'), choose('wind', 'hård', 'Hård')] });
+    rows.push({ label: 'Hjälp', options: [choose('assist', 'av', 'Av'), choose('assist', 'lätt', 'Lätt')] });
+    rows.push({
+      label: 'Kraft',
+      options: [
+        { text: '−', action: () => this.changePower(-0.05) },
+        { text: `${Math.round(settings.power * 100)} %`, weight: 2 },
+        { text: '+', action: () => this.changePower(0.05) },
+      ],
+    });
+    rows.push({
+      label: '',
+      options: [{ text: 'Ny runda', action: () => { this.closeMenu(); this.newRound(); } }, { text: 'Spela', action: () => this.closeMenu() }],
+    });
+    this.menu.setRows('Meny', rows);
+  }
+
+  /** Sparar valen och uppdaterar det som visar dem. */
+  private changed(): void {
+    saveSettings(this.settings);
+    this.boardDirty = true;
+    if (this.menu.isOpen) this.fillMenu();
+  }
+
+  private newMode(): GameMode {
+    const { mode } = this.settings;
+    const place = this.place?.id ?? this.settings.course;
+    return createMode(mode, readRecord(mode, place), place === 'room');
+  }
+
+  private setMode(id: GameMode['id']): void {
+    if (this.mode.id === id) return;
+    this.settings.mode = id;
+    this.mode = this.newMode();
+    this.changed();
+    this.newRound(MODES.find((m) => m.id === id)!.name);
+  }
+
+  private newRound(headline = 'Ny runda'): void {
+    // Under ett kast eller en toning väntar rundan tills det är klart att börja om.
+    this.park();
+    this.simulation.clear();
+    this.mode.restart();
+    this.headline = headline;
+    this.boardDirty = true;
+    if (this.inRoom) {
+      this.phase = 'ready';
+      return;
+    }
+    if (this.phase === 'loading') return;
+    this.afterFade = () => this.arrange();
+    this.beginFade();
   }
 
   private friendThrow(socket: Object3D): void {
+    if (this.phase !== 'flight' || this.thrower !== 'friend') return;
     socket.getWorldPosition(position);
     this.friendDisc.visible = false;
     this.throwDisc(solvePutt(position, DISCS.stable, this.wind), 'friend');
@@ -242,39 +581,63 @@ export class Game {
     const { audio, friend } = this.parts;
     this.phase = 'result';
     this.timer = 0;
-    if (this.thrower === 'player') {
-      const points = this.round.register(made);
-      this.headline = made ? `Satt! +${points}` : 'Miss';
-      if (made && this.round.streak >= 3) this.headline = `${this.round.streak} i rad! +${points}`;
-      saveNumber(RECORD_KEY, this.round.record);
+    const player = this.thrower === 'player';
+    if (player) {
+      this.headline = this.mode.register(made, this.releaseDistance);
+      saveRecord(this.mode.id, this.place!.id, this.mode.record);
       if (made) for (const input of this.parts.hands.all) pulse(input, 0.35, 60);
-      friend.play(made ? 'celebrate' : 'disappointed');
+      if (!this.inRoom) friend.play(made ? 'celebrate' : 'disappointed');
       this.friendDisc.visible = false;
+      if (this.mode.rapid) this.phase = 'ready';
     }
-    audio.ui(made ? (this.thrower === 'player' && this.round.streak >= 3 ? 'streak' : 'made') : 'missed');
-    this.draw();
+    audio.ui(made ? (player && this.mode.streak >= 3 ? 'streak' : 'made') : 'missed');
+    this.boardDirty = true;
+  }
+
+  private finish(): void {
+    this.dropHeld();
+    this.phase = 'finished';
+    this.headline = this.mode.summary();
+    this.boardDirty = true;
+    this.parts.audio.ui('streak');
+  }
+
+  /** Panelen i rummet vänds mot spelaren och visar det verkliga avståndet. */
+  private followPlayer(): void {
+    const { x, z } = this.head;
+    const distance = Math.hypot(x, z);
+    if (distance < 0.01) return;
+    const { group } = this.board;
+    // Till höger om korgen, sedd från spelaren.
+    group.position.set((z / distance) * 0.85, 1.25, (-x / distance) * 0.85);
+    group.rotation.y = Math.atan2(x - group.position.x, z - group.position.z);
+    group.scale.setScalar(Math.min(1.8, Math.max(0.7, distance / 2.75)));
+    if (this.label.mesh.visible) this.tipOverBasket();
+    if (Math.abs(distance - this.shownDistance) > 0.3) {
+      this.shownDistance = roundDistance(distance);
+      this.boardDirty = true;
+    }
   }
 
   private followFlight(): void {
-    if (!this.flying) return;
+    if (!this.flying || !this.place) return;
     const { state } = this.simulation;
     this.flying.position.copy(state.position);
     this.flying.quaternion.copy(state.orientation);
     // Fysiken räknar med plan mark; utanför gräsplanen följer discen kullarna.
-    this.flying.position.y += groundHeight(state.position.x, state.position.z);
+    this.flying.position.y += this.place.groundHeight(state.position.x, state.position.z);
 
     // Skuggan läggs där solstrålen genom discen når marken.
+    const [sunX, sunY, sunZ] = this.place.sunDirection;
     const height = Math.max(0, state.position.y);
-    const reach = height / SUN_Y;
+    const reach = height / Math.max(0.2, sunY);
     const spread = 0.21 + height * 0.05;
-    this.shadow.position.set(
-      state.position.x - SUN_X * reach,
-      0.02,
-      state.position.z - SUN_Z * reach,
-    );
+    this.shadow.position.set(state.position.x - sunX * reach, 0.02, state.position.z - sunZ * reach);
+    if (this.inRoom) this.shadow.position.y = 0.004;
     this.shadow.scale.set(spread * 1.3, 1, spread * 1.3);
-    this.shadow.material.opacity = Math.max(0.15, 0.75 - height * 0.25);
-    this.shadow.visible = true;
+    this.shadow.material.opacity = Math.max(0.15, 0.75 - height * 0.25) * (this.inRoom ? 0.6 : 1);
+    // Nära korgen i rummet kastar discen en riktig skugga.
+    this.shadow.visible = !this.inRoom || Math.hypot(state.position.x, state.position.z) > 1.3;
   }
 
   private advance(dt: number): void {
@@ -291,11 +654,12 @@ export class Game {
         if (this.thrower === 'friend') {
           this.friendDisc.visible = true;
           this.phase = 'ready';
-        } else if (this.round.finished) {
-          this.phase = 'finished';
-          this.headline = `Klart! ${this.round.score} poäng, ${this.round.made} av 20`;
-          this.draw();
+        } else if (this.mode.finished) {
+          this.finish();
+        } else if (this.inRoom) {
+          this.phase = 'ready';
         } else {
+          this.afterFade = () => this.arrange();
           this.beginFade();
         }
         break;
@@ -303,9 +667,9 @@ export class Game {
         this.fade.visible = true;
         material.opacity = Math.min(1, this.timer / FADE_TIME);
         if (this.timer < FADE_TIME) break;
-        this.arrange();
         this.phase = 'fadeIn';
         this.timer = 0;
+        this.afterFade();
         break;
       case 'fadeIn':
         material.opacity = Math.max(0, 1 - this.timer / FADE_TIME);
@@ -323,78 +687,117 @@ export class Game {
 
   /** Ställer spelaren, medspelaren och tavlan vid rätt avstånd och ger ny vind. */
   private arrange(): void {
+    if (!this.place) return;
     const { rig, friend } = this.parts;
-    const z = this.round.distance;
-    rig.position.set(0, 0, z);
-    friend.group.position.set(-1.7, 0, z + 0.2);
-    this.parts.sun.target.position.copy(friend.group.position).y = 0.9;
-    this.parts.sun.position.set(SUN_X, SUN_Y, SUN_Z).multiplyScalar(10).add(this.parts.sun.target.position);
-    friend.group.rotation.y = Math.atan2(friend.group.position.x, friend.group.position.z);
+    const { sun, sunDirection } = this.place;
     this.friendDisc.visible = true;
-    this.board.group.position.set(2, 0, z - 1.6);
+    this.boardDirty = true;
+    this.newWind();
+    if (this.inRoom) return;
+    const z = this.mode.distance;
+    rig.position.set(0, 0, z);
+    rig.rotation.set(0, 0, 0);
+    friend.group.position.set(-1.7, 0, z + 0.2);
+    friend.group.rotation.y = Math.atan2(friend.group.position.x, friend.group.position.z);
+    sun.target.position.copy(friend.group.position).y = 0.9;
+    sun.position.set(...sunDirection).multiplyScalar(10).add(sun.target.position);
+    this.board.group.position.set(1.95, 0, z - 1.75);
     this.board.group.rotation.y = -0.85;
-    const strength = Math.random() * 2.2;
+  }
+
+  private newWind(): void {
+    const [min, max] = this.inRoom ? WIND.av : WIND[this.settings.wind];
+    const strength = min + Math.random() * (max - min);
     const angle = Math.random() * Math.PI * 2;
     this.wind.set(Math.sin(angle) * strength, 0, -Math.cos(angle) * strength);
     this.simulation.wind.copy(this.wind);
-    this.draw();
+    this.boardDirty = true;
+  }
+
+  private showTip(): void {
+    if (wasShown(this.inRoom ? 'rum' : 'bana')) return;
+    this.label.show(this.inRoom ? TIP_ROOM : TIP_COURSE);
+    if (this.inRoom) return this.tipOverBasket();
+    // Ovanför siktlinjen mot korgen.
+    this.label.mesh.position.set(0, 2.05, -2);
+    this.label.mesh.rotation.set(0, 0, 0);
+    this.label.mesh.scale.setScalar(1);
+  }
+
+  private tipOverBasket(): void {
+    const { mesh } = this.label;
+    const { rig } = this.parts;
+    rig.worldToLocal(mesh.position.set(0, 1.85, 0));
+    rig.worldToLocal(spare.copy(this.head));
+    mesh.rotation.set(0, Math.atan2(spare.x - mesh.position.x, spare.z - mesh.position.z), 0);
+    mesh.scale.setScalar(1.2);
+  }
+
+  /** Ställer ett plan framför ögonen, i spelarens egen rymd. */
+  private inFront(object: Object3D, distance: number, height: number): void {
+    const { rig } = this.parts;
+    rig.updateMatrixWorld();
+    rig.worldToLocal(spare.copy(this.head));
+    forward.copy(this.gaze).setY(0).normalize().applyQuaternion(turn.copy(rig.quaternion).invert());
+    object.position.copy(spare).addScaledVector(forward, distance).y += height;
+    object.rotation.set(0, Math.atan2(-forward.x, -forward.z), 0);
+    object.scale.setScalar(1);
+  }
+
+  /** Kopiorna delar material, så ingen shader behöver byggas om mitt i spelet. */
+  private createDisc(): Object3D {
+    const id = DISC_DESIGNS.find((d) => d.id === this.settings.design)?.id ?? DISC_DESIGNS[0]!.id;
+    let template = this.templates.get(id);
+    if (!template) this.templates.set(id, (template = this.parts.discs.createDesign(id)));
+    return template.clone();
   }
 
   /** Låter discen ligga kvar där den hamnade. */
   private park(): void {
     if (!this.flying) return;
     const { x, y, z } = this.simulation.state.position;
-    this.ground.push({ mesh: this.flying, inBasket: y > 0.2 && Math.hypot(x, z) < 0.6 });
+    const inBasket = y > 0.2 && Math.hypot(x, z) < 0.6;
+    const mesh = this.flying;
     this.flying = null;
-    if (this.ground.length > MAX_ON_GROUND) this.discard(this.ground.shift()!.mesh);
+    // I tidspress kan nästa disc kastas medan den förra ännu rör sig i luften.
+    if (!inBasket && y > 0.15 && this.simulation.status !== 'settled') mesh.removeFromParent();
+    else this.ground.push({ mesh, inBasket });
+    if (this.ground.length > MAX_ON_GROUND) this.ground.shift()!.mesh.removeFromParent();
     this.simulation.clear();
     this.shadow.visible = false;
   }
 
   private removeBasketDiscs(): void {
     for (let i = this.ground.length - 1; i >= 0; i--) {
-      if (this.ground[i]!.inBasket) this.discard(this.ground.splice(i, 1)[0]!.mesh);
+      if (this.ground[i]!.inBasket) this.ground.splice(i, 1)[0]!.mesh.removeFromParent();
     }
   }
 
-  private discard(mesh: Object3D): void {
-    mesh.removeFromParent();
-    if (mesh instanceof Mesh) mesh.material.dispose();
+  private clearDiscs(): void {
+    this.park();
+    while (this.ground.length) this.ground.pop()!.mesh.removeFromParent();
+    this.simulation.clear();
   }
 
   private draw(): void {
+    this.boardDirty = false;
+    const { settings } = this;
     this.board.draw({
-      round: this.round,
       headline: this.headline,
-      hint: this.phase === 'finished' ? 'Tryck på greppet för en ny runda' : HINT,
+      distance: meters(this.inRoom ? this.shownDistance : this.mode.distance),
+      stats: this.mode.stats(),
+      hint: this.phase === 'finished' ? 'Tryck på greppet för en ny runda\nA/X: meny' : HINT,
       disc: this.spec.name,
       wind: this.wind.length(),
       windAngle: Math.atan2(this.wind.x, -this.wind.z),
-      assist: this.assist,
-      power: this.power,
+      power: settings.power,
       fps: this.fps,
     });
   }
 
   /** Discens läge och utgångspunkt för ett kast med musen på webbsidan. */
   mouseOrigin(): Vector3 {
-    return spare.set(0.15, 1.25, this.round.distance - 0.5);
-  }
-}
-
-function readNumber(key: string, fallback: number): number {
-  try {
-    return Number(localStorage.getItem(key)) || fallback;
-  } catch {
-    return fallback; // lagring kan vara avstängd
-  }
-}
-
-function saveNumber(key: string, value: number): void {
-  try {
-    localStorage.setItem(key, String(value));
-  } catch {
-    // Värdet gäller då bara till sidan stängs.
+    return spare.set(0.15, 1.25, this.mode.distance - 0.5);
   }
 }
 

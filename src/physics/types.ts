@@ -38,9 +38,21 @@ export interface DiscSpec {
   aero: DiscAero;
 }
 
+/** Banans underlag. Styr studs, friktion, glid och ljud. */
+export type Surface = 'grass' | 'snow' | 'rock' | 'floor';
+
+/**
+ * Oändligt plan i korgens rymd, samma form som THREE.Plane: normal·p + constant är avståndet,
+ * positivt på rummets sida. normal ska ha längden 1.
+ */
+export interface Wall {
+  normal: Vector3;
+  constant: number;
+}
+
 export type SimStatus = 'idle' | 'flying' | 'inChains' | 'settled';
 export type SimResult = 'none' | 'made' | 'missed';
-export type SimEventType = 'chain' | 'pole' | 'rim' | 'cage' | 'band' | 'ground' | 'made' | 'missed';
+export type SimEventType = 'chain' | 'pole' | 'rim' | 'cage' | 'band' | 'ground' | 'wall' | 'made' | 'missed';
 
 /** Objektet återanvänds: kopiera värden som ska sparas efter återanropet. */
 export interface SimEvent {

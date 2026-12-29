@@ -119,7 +119,8 @@ export class ThrowTracker {
     state.orientation.premultiply(turn.setFromUnitVectors(up, probe));
 
     const distance = Math.hypot(state.position.x, state.position.z);
-    if (distance < 1.5 || state.velocity.z > 0) return;
+    // I rummet kan spelaren stå på vilken sida som helst om korgen.
+    if (distance < 1 || state.velocity.x * state.position.x + state.velocity.z * state.position.z > 0) return;
     const ideal = solvePutt(state.position, spec, wind, { speed: Math.max(speed, 5.5), leftHanded: side === 'left' });
     const idealSpeed = ideal.velocity.length();
     const error = direction.angleTo(ideal.velocity);

@@ -1,6 +1,6 @@
 # Fysik
 
-Kod i `src/physics/`, tester i `src/physics/physics.test.ts` (`npx vitest run src/physics`). Allt är egen kod.
+Kod i `src/physics/`, tester i `physics.test.ts` och `surfaces.test.ts` (`npx vitest run src/physics`). Allt är egen kod.
 Märkning nedan: **källa** = publicerat värde, **anpassat** = valt så att det stämmer med källans data, **uppskattat** = rimlig gissning.
 
 ## Källor
@@ -44,23 +44,51 @@ Delsteg: 1/576 s i fri flykt, högst 1/864 s nära korgen och högst 8 mm rörel
 18 yttre och 9 inre slingor med 9 noder, 0,27 kg/m (uppskattat för 3,8 mm tråd). PBD: varje länk kan bara dra. Båda ändarna är fasta.
 Kedjor och disc byter impuls åt båda håll med verkliga massor. Slingor nära discen stegas i full takt, övriga med 300 Hz, och vilande slingor hoppas över.
 
-Uppskattade värden, inställda efter känsla och träffönstret:
-- Friktion 0,07 längs spinnet och 0,35 tvärs (länkar hakar i kanten).
-- Broms 5/s på discen när kedjor ligger an. Ersätter att länkar hakar i den ihåliga undersidan, som formen saknar.
+Uppskattade värden, inställda efter rimlighet och träffönstret:
+- Friktion 0,05 längs spinnet och 0,35 tvärs (länkar hakar i kanten).
+- Broms 9/s på discen när kedjor ligger an. Ersätter att länkar hakar i den ihåliga undersidan, som formen saknar.
 - Dämpning 18/s i slingor vid discen, 1,6/s i fria.
-- Studs: stolpe 0,08, ram 0,3, bur 0,25, band 0,35, mark 0,3.
+- Studs: stolpe 0,08, ram 0,3, bur 0,25, band 0,35, vägg 0,4. Marken beror på underlaget, se nedan.
 
-## Träffönster (stabil putter, 50 kast per punkt, varierad hyzer, höjd och spinn)
-Sidled i cm från mitten, högerhänt backhand, andel i korgen i procent:
+## Träffönster (stabil putter, 100 kast per punkt, varierad hyzer, höjd och spinn)
+Sidled i cm från mitten, högerhänt backhand, andel i korgen i procent. Normal höjd är 1,00–1,18 m:
 
-| | -16 | -12 | -8 | -4 | 0 | 4 | 8 | 12 | 16 | 20 | 24 | 28 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 6 m | 0 | 84 | 98 | 100 | 98 | 100 | 100 | 100 | 100 | 100 | 80 | 6 |
-| 10 m | 0 | 74 | 84 | 98 | 86 | 100 | 100 | 100 | 100 | 100 | 60 | 2 |
-| 6 m, 14 m/s | 4 | 78 | 68 | 94 | 92 | 98 | 100 | 98 | 100 | 86 | 4 | 0 |
+| | -24 | -20 | -16 | -12 | -8 | -4 | 0 | 4 | 8 | 12 | 16 | 20 | 24 | 28 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 6 m | 0 | 0 | 25 | 97 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 92 | 9 |
+| 10 m | 0 | 0 | 21 | 99 | 98 | 100 | 100 | 99 | 100 | 100 | 98 | 100 | 81 | 4 |
+| 6 m, 12 m/s | 0 | 0 | 36 | 93 | 82 | 96 | 100 | 97 | 97 | 99 | 100 | 97 | 41 | 0 |
+| 6 m, 16 m/s | 0 | 0 | 45 | 88 | 82 | 92 | 98 | 88 | 100 | 93 | 100 | 78 | 5 | 0 |
+| 6 m, 20 m/s | 0 | 0 | 45 | 91 | 76 | 84 | 90 | 81 | 96 | 86 | 99 | 61 | 0 | 0 |
+| 6 m, lågt (0,86–0,96 m) | 0 | 3 | 81 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 99 | 1 | 0 |
+| 6 m, högt (1,20–1,28 m) | 0 | 0 | 0 | 25 | 39 | 81 | 76 | 81 | 88 | 96 | 95 | 79 | 77 | 1 |
 
-Förskjutningen åt höger kommer av spinnet mot kedjorna. Utan spinn är fönstret symmetriskt. Riktningen
+Putt i normal fart mitt i kedjorna sitter. Utspott kommer främst vid hög fart, högt mot bandet eller nära kanten.
+Lägre friktion och större broms än i första versionen gjorde vänsterkanten mjukare (6 m, -16 cm: 25 % mot 0–3 % förut)
+utan att öka energifelet. En broms som avtar med farten provades också men gav energisprång på 0,6 J och togs bort.
+
+Förskjutningen åt höger kommer av spinnet mot kedjorna: främre kanten rör sig åt höger och kedjorna trycker discen åt vänster,
+så träffar till vänster om stolpen spottas ut lättare. Utan spinn är fönstret symmetriskt. Riktningen
 följer av modellen; varken den eller storleken är jämförd med mätdata.
+
+## Underlag (`PuttSimulation.surface`)
+Alla värden är **uppskattade**, valda för rimlig rörelse, inte uppmätta.
+
+| | Studs | Friktion | Motstånd m/s² + 1/s | Spinnbroms 1/s | Sjunker | Glid efter 9 m/s |
+|---|---|---|---|---|---|---|
+| gräs | 0,30 | 0,45 | 1,1 + 0,5 | 1,2 | - | 3,3–4,4 m |
+| snö | 0 | 0,50 | 2,5 + 3 | 5 | 14 mm | 0,4–0,5 m |
+| berg | 0,55 | 0,30 | 0,8 + 0,15 | 0,35 | - | 5,7–7,2 m |
+| golv | 0,42 | 0,34 | 0,9 + 0,25 | 0,7 | - | 4,7–5,8 m |
+
+Glid är från första markkontakt till stopp, stabil putter från 1,2 m höjd med 0–80 graders hyzer. Snön är ett segt lager ovanpå
+fast botten: vertikalt bromsas discen fem gånger hårdare än framåt, och den vilar med ovansidan några mm över ytan.
+Från 4 s efter första träffen ökar motståndet mjukt så att en rullande disc stannar före tidsgränsen.
+
+## Väggar (`PuttSimulation.walls`)
+Lista med `{ normal, constant }` i korgens rymd, samma form som `THREE.Plane`; normalen (längd 1) pekar in i rummet. Tom som standard.
+Planen är oändliga och ensidiga, så discen kan inte tunnla. Väggar som discen redan är bakom vid `release()` ignoreras i det kastet.
+Träff ger händelsen `wall` och avgör inte kastet.
 
 ## Regler i simuleringen
 - `result` blir `made` när discen är nere i buren utan energi att ta sig ur, eller vilar i kedjorna. Första markkontakt ger `missed`. Ovanpå korgen räknas inte.
@@ -68,6 +96,6 @@ följer av modellen; varken den eller storleken är jämförd med mätdata.
 
 ## Kända svagheter
 - Discen är en solid rundad skiva, inte ihålig undertill. Ringen kring stolpen är fast och slingor krockar inte med varandra.
-- Marken är plan och gräset är bara friktion och broms.
-- Vänsterkanten på träffönstret är skarp jämfört med verkligheten.
+- Marken är plan: berg saknar ojämnheter och gräs och snö är bara friktion och broms. Väggar har inga kanter eller öppningar.
+- Vänsterkanten på träffönstret är fortfarande brant: från 97 % till 25 % på 4 cm i normal fart.
 - Lägesrättning vid överlapp kan tillfälligt ge upp till ungefär 0,1 J.

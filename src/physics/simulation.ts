@@ -2,28 +2,53 @@ import { Quaternion, Vector3 } from 'three';
 import { BASKET } from './basketDimensions';
 import { CHAIN_RADIUS, ChainSystem } from './chains';
 import { RigidDisc } from './rigidDisc';
-import type { DiscSpec, DiscState, SimEvent, SimEventType, SimResult, SimStatus } from './types';
+import type { DiscSpec, DiscState, SimEvent, SimEventType, SimResult, SimStatus, Surface, Wall } from './types';
 
 const CAGE_BOTTOM = BASKET.rimHeight - BASKET.cageDepth;
 const LID = BASKET.chainTop;
 
 /** Studs, friktion. Uppskattade värden, se docs/physics.md. */
 const MATERIAL = {
-  chain: [0, 0.07],
+  chain: [0, 0.05],
   pole: [0.08, 0.3],
   rim: [0.3, 0.3],
   cage: [0.25, 0.3],
   band: [0.35, 0.25],
-  ground: [0.3, 0.45],
+  wall: [0.4, 0.3],
 } as const;
-type Surface = keyof typeof MATERIAL;
-const SURFACES: readonly Surface[] = ['chain', 'pole', 'rim', 'cage', 'band', 'ground'];
+type Part = keyof typeof MATERIAL | 'ground';
+const PARTS: readonly Part[] = ['chain', 'pole', 'rim', 'cage', 'band', 'ground', 'wall'];
+
+interface GroundMaterial {
+  readonly bounce: number;
+  readonly friction: number;
+  /** Rull- och glidmotstånd: konstant (m/s²) och fartberoende (1/s). */
+  readonly drag: number;
+  readonly viscous: number;
+  /** Broms på rotationen, 1/s. */
+  readonly spin: number;
+  /** Energiförlust när discen skallrar till ro, 1/s. */
+  readonly calm: number;
+  /** Hur djupt discen sjunker (m) och hur segt lagret är (1/s) vid fullt djup. */
+  readonly sink: number;
+  readonly plough: number;
+}
+
+/** Uppskattade värden, se docs/physics.md. */
+const GROUND: Readonly<Record<Surface, GroundMaterial>> = {
+  grass: { bounce: 0.3, friction: 0.45, drag: 1.1, viscous: 0.5, spin: 1.2, calm: 9, sink: 0, plough: 0 },
+  snow: { bounce: 0, friction: 0.5, drag: 2.5, viscous: 3, spin: 5, calm: 14, sink: 0.014, plough: 45 },
+  rock: { bounce: 0.55, friction: 0.3, drag: 0.8, viscous: 0.15, spin: 0.35, calm: 5, sink: 0, plough: 0 },
+  floor: { bounce: 0.42, friction: 0.34, drag: 0.9, viscous: 0.25, spin: 0.7, calm: 7, sink: 0, plough: 0 },
+};
+/** Så länge efter första träffen får discen rulla fritt; sedan bromsas den mjukt före MAX_AFTER_HIT. */
+const FREE_ROLL = 4;
 
 /** Kedja som fastnar i underkant och kant: friktion tvärs spinnriktningen är högre än längs den. */
 const CHAIN_GRIP = 0.35;
 
 /** Broms (1/s) när kedjor ligger an mot discen: länkar som hakar i under kanten, vilket formen inte har med. */
-const CHAIN_DRAG = 5;
+const CHAIN_DRAG = 9;
 
 const EVENT_MIN_SPEED = 0.25;
 const EVENT_INTERVAL = 0.06;
@@ -36,7 +61,7 @@ const MAX_FLIGHT = 14;
 
 /** Sträckor med radie: xyz, delta-xyz. */
 interface SegmentGroup {
-  readonly surface: Surface;
+  readonly part: Part;
   readonly radius: number;
   readonly minY: number;
   readonly maxY: number;
@@ -44,13 +69,13 @@ interface SegmentGroup {
   readonly data: Float64Array;
 }
 
-function ring(surface: Surface, radius: number, y: number, tube: number, count: number): SegmentGroup {
+function ring(part: Part, radius: number, y: number, tube: number, count: number): SegmentGroup {
   const data = new Float64Array(count * 6);
   for (let i = 0; i < count; i++) {
     const a = i / count * Math.PI * 2, b = (i + 1) / count * Math.PI * 2;
     data.set([Math.cos(a) * radius, y, Math.sin(a) * radius, (Math.cos(b) - Math.cos(a)) * radius, 0, (Math.sin(b) - Math.sin(a)) * radius], i * 6);
   }
-  return { surface, radius: tube, minY: y, maxY: y, ring: radius, data };
+  return { part, radius: tube, minY: y, maxY: y, ring: radius, data };
 }
 
 function uprights(): SegmentGroup {
@@ -60,7 +85,7 @@ function uprights(): SegmentGroup {
     const a = i / n * Math.PI * 2;
     data.set([Math.cos(a) * BASKET.cageRadius, CAGE_BOTTOM, Math.sin(a) * BASKET.cageRadius, 0, BASKET.cageDepth, 0], i * 6);
   }
-  return { surface: 'cage', radius: BASKET.cageWireRadius, minY: CAGE_BOTTOM, maxY: BASKET.rimHeight, ring: BASKET.cageRadius, data };
+  return { part: 'cage', radius: BASKET.cageWireRadius, minY: CAGE_BOTTOM, maxY: BASKET.rimHeight, ring: BASKET.cageRadius, data };
 }
 
 const GROUPS: readonly SegmentGroup[] = [
@@ -80,6 +105,13 @@ export class PuttSimulation {
     angularVelocity: new Vector3(),
   };
   readonly chains = new ChainSystem();
+  /** Banans underlag. Kan bytas när som helst. */
+  surface: Surface = 'grass';
+  /**
+   * Rummets väggar (AR), tom som standard. Byt innehåll fritt mellan kast. Vid release() ignoreras
+   * väggar som discen redan är bakom, eftersom planen är oändliga.
+   */
+  walls: Wall[] = [];
   status: SimStatus = 'idle';
   result: SimResult = 'none';
 
@@ -87,15 +119,16 @@ export class PuttSimulation {
   private readonly listeners: ((event: SimEvent) => void)[] = [];
   private readonly events: Record<SimEventType, SimEvent>;
   /** Hårdaste träffen per yta under pågående step(). */
-  private readonly peak: Record<Surface, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0 };
-  private readonly lastEvent: Record<Surface, number> = { chain: -1, pole: -1, rim: -1, cage: -1, band: -1, ground: -1 };
-  private readonly lastSpeed: Record<Surface, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0 };
+  private readonly peak: Record<Part, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0, wall: 0 };
+  private readonly lastEvent: Record<Part, number> = { chain: -1, pole: -1, rim: -1, cage: -1, band: -1, ground: -1, wall: -1 };
+  private readonly lastSpeed: Record<Part, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0, wall: 0 };
   private clock = 0;
   private flight = 0;
   private sinceHit = -1;
   private touchedGround = false;
   private stillTime = 0;
   private supported = false;
+  private readonly activeWalls: Wall[] = [];
   private readonly anchor = new Float64Array(6);
 
   constructor(spec: DiscSpec) {
@@ -103,7 +136,7 @@ export class PuttSimulation {
     const make = (type: SimEventType): SimEvent => ({ type, position: new Vector3(), speed: 0 });
     this.events = {
       chain: make('chain'), pole: make('pole'), rim: make('rim'), cage: make('cage'),
-      band: make('band'), ground: make('ground'), made: make('made'), missed: make('missed'),
+      band: make('band'), ground: make('ground'), wall: make('wall'), made: make('made'), missed: make('missed'),
     };
   }
 
@@ -145,7 +178,12 @@ export class PuttSimulation {
     this.sinceHit = -1;
     this.touchedGround = false;
     this.stillTime = 0;
-    for (const s of SURFACES) { this.peak[s] = 0; this.lastEvent[s] = -1; this.lastSpeed[s] = 0; }
+    const p = state.position;
+    this.activeWalls.length = 0;
+    for (const wall of this.walls) {
+      if (wall.normal.dot(p) + wall.constant > 0) this.activeWalls.push(wall);
+    }
+    for (const s of PARTS) { this.peak[s] = 0; this.lastEvent[s] = -1; this.lastSpeed[s] = 0; }
   }
 
   /** Tar bort discen ur simuleringen. Kedjorna fortsätter att röra sig. */
@@ -184,6 +222,7 @@ export class PuttSimulation {
         this.supported = false;
         if (near) this.collideBasket();
         this.collideGround(h);
+        for (let i = 0; i < this.activeWalls.length; i++) this.collideWall(this.activeWalls[i]!);
         if (this.supported) this.calm(h);
         this.settle(h);
       }
@@ -208,15 +247,16 @@ export class PuttSimulation {
    * Kontakt mot fast yta. (x,y,z) är punkten på discen, n pekar från ytan mot discen,
    * depth > 0 vid överlapp.
    */
-  private contact(surface: Surface, x: number, y: number, z: number, nx: number, ny: number, nz: number, depth: number): number {
+  private contact(part: Part, x: number, y: number, z: number, nx: number, ny: number, nz: number, depth: number): number {
     const d = this.disc;
     const rx = x - d.px, ry = y - d.py, rz = z - d.pz;
     let vx = d.vx + d.wy * rz - d.wz * ry, vy = d.vy + d.wz * rx - d.wx * rz, vz = d.vz + d.wx * ry - d.wy * rx;
     const vn = vx * nx + vy * ny + vz * nz;
     let j = 0;
     if (vn < 0) {
-      const material = MATERIAL[surface];
-      const bounce = material[0], friction = material[1];
+      const ground = GROUND[this.surface];
+      const bounce = part === 'ground' ? ground.bounce : MATERIAL[part][0];
+      const friction = part === 'ground' ? ground.friction : MATERIAL[part][1];
       const e = vn < -0.35 ? bounce : 0;
       j = -(1 + e) * vn / d.invEffective(rx, ry, rz, nx, ny, nz);
       d.applyImpulse(rx, ry, rz, nx * j, ny * j, nz * j);
@@ -229,7 +269,7 @@ export class PuttSimulation {
         const jt = -Math.min(friction * j, vt / d.invEffective(rx, ry, rz, ux, uy, uz));
         d.applyImpulse(rx, ry, rz, ux * jt, uy * jt, uz * jt);
       }
-      this.hit(surface, -vn, x, y, z);
+      this.hit(part, -vn, x, y, z);
     }
     this.supported = true;
     const push = Math.max(0, depth - 0.0005) * 0.25;
@@ -237,13 +277,13 @@ export class PuttSimulation {
     return j;
   }
 
-  private hit(surface: Surface, speed: number, x: number, y: number, z: number): void {
+  private hit(part: Part, speed: number, x: number, y: number, z: number): void {
     if (this.sinceHit < 0) this.sinceHit = 0;
-    if (surface === 'chain' && this.status === 'flying') this.status = 'inChains';
-    if (surface === 'ground') this.touchedGround = true;
-    if (speed > this.peak[surface]) {
-      this.peak[surface] = speed;
-      this.events[surface].position.set(x, y, z);
+    if (part === 'chain' && this.status === 'flying') this.status = 'inChains';
+    if (part === 'ground') this.touchedGround = true;
+    if (speed > this.peak[part]) {
+      this.peak[part] = speed;
+      this.events[part].position.set(x, y, z);
     }
   }
 
@@ -259,7 +299,7 @@ export class PuttSimulation {
         // Billig förkontroll innan det exakta avståndet.
         const mx = s[k]! + s[k + 3]! * 0.5 - d.px, mz = s[k + 2]! + s[k + 5]! * 0.5 - d.pz;
         if (mx * mx + mz * mz > 0.022) continue;
-        this.segment(group.surface, group.radius, s[k]!, s[k + 1]!, s[k + 2]!, s[k + 3]!, s[k + 4]!, s[k + 5]!);
+        this.segment(group.part, group.radius, s[k]!, s[k + 1]!, s[k + 2]!, s[k + 3]!, s[k + 4]!, s[k + 5]!);
       }
     }
     if (d.py - reach < BASKET.poleTop) {
@@ -271,22 +311,22 @@ export class PuttSimulation {
     this.band();
   }
 
-  private segment(surface: Surface, radius: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number): void {
+  private segment(part: Part, radius: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number): void {
     const d = this.disc;
     if (!d.closest(ax, ay, az, bx, by, bz, radius)) return;
     const { t, dist, gx, gy, gz } = d;
-    this.contact(surface, ax + bx * t - gx * dist, ay + by * t - gy * dist, az + bz * t - gz * dist, -gx, -gy, -gz, radius - dist);
+    this.contact(part, ax + bx * t - gx * dist, ay + by * t - gy * dist, az + bz * t - gz * dist, -gx, -gy, -gz, radius - dist);
   }
 
   /** Tre punkter runt kanten på den sida som vetter mot planet; den djupaste är exakt. */
-  private plate(surface: Surface, y: number, limit: number): void {
+  private plate(part: Part, y: number, limit: number): void {
     const d = this.disc;
     if (Math.abs(d.py - y) > d.radius + 0.01) return;
     const side = d.py >= y ? 1 : -1;
-    this.planePoints(surface, y, side, limit);
+    this.planePoints(part, y, side, limit);
   }
 
-  private planePoints(surface: Surface, y: number, side: number, limit: number): void {
+  private planePoints(part: Part, y: number, side: number, limit: number): void {
     const d = this.disc;
     // Riktning i discens plan som pekar mest mot ytan.
     let ex = d.nx * d.ny * side, ey = (d.ny * d.ny - 1) * side, ez = d.nz * d.ny * side;
@@ -302,7 +342,7 @@ export class PuttSimulation {
       const py = d.py + (ey * c + fy * s) * r + d.ny * cap - side * d.edge;
       const z = d.pz + (ez * c + fz * s) * r + d.nz * cap;
       const depth = (y - py) * side;
-      if (depth > 0 && x * x + z * z < limit * limit) this.contact(surface, x, py, z, 0, side, 0, depth);
+      if (depth > 0 && x * x + z * z < limit * limit) this.contact(part, x, py, z, 0, side, 0, depth);
     }
   }
 
@@ -331,7 +371,7 @@ export class PuttSimulation {
   private calm(h: number): void {
     const d = this.disc;
     const v2 = d.vx * d.vx + d.vy * d.vy + d.vz * d.vz;
-    const k = Math.exp(-h * 9 / (1 + v2));
+    const k = Math.exp(-h * (this.touchedGround ? GROUND[this.surface].calm : 9) / (1 + v2));
     d.wx *= k; d.wy *= k; d.wz *= k;
   }
 
@@ -341,14 +381,53 @@ export class PuttSimulation {
     const before = d.vx * d.vx + d.vz * d.vz;
     const lowest = d.py - d.rCore * Math.sqrt(Math.max(0, 1 - d.ny * d.ny)) - d.hCore * Math.abs(d.ny) - d.edge;
     if (lowest > 0) return;
-    this.planePoints('ground', 0, 1, 1e6);
+    const g = GROUND[this.surface];
+    if (g.sink > 0) {
+      // Löst lager: bromsar mer ju djupare discen plöjer. Fast botten först på djupet sink.
+      this.hit('ground', Math.max(0, -d.vy), d.px, 0, d.pz);
+      const k = Math.exp(-g.plough * Math.min(1, -lowest / g.sink) * h);
+      // Kanten skär lättare framåt än discen trycks nedåt.
+      const along = Math.exp(-g.plough * 0.2 * Math.min(1, -lowest / g.sink) * h);
+      d.vx *= along; d.vy *= k; d.vz *= along;
+      d.wx *= k; d.wy *= along; d.wz *= k;
+    }
+    this.planePoints('ground', -g.sink, 1, 1e6);
     if (before > 0) {
-      // Gräs: rullmotstånd och broms på rotationen.
+      // Rullmotstånd och broms på rotationen.
+      const late = Math.max(0, this.sinceHit - FREE_ROLL);
       const v = Math.sqrt(d.vx * d.vx + d.vz * d.vz);
-      const k = v > 1e-6 ? Math.max(0, 1 - 1.1 * h / v) * Math.exp(-0.5 * h) : 0;
+      const k = v > 1e-6 ? Math.max(0, 1 - (g.drag + late) * h / v) * Math.exp(-g.viscous * h) : 0;
       d.vx *= k; d.vz *= k;
-      const spin = Math.exp(-1.2 * h);
+      const spin = Math.exp(-(g.spin + late) * h);
       d.wx *= spin; d.wy *= spin; d.wz *= spin;
+    }
+  }
+
+  /** Som planePoints, men för ett plan i valfri riktning. Ensidigt, så discen kan inte tunnla. */
+  private collideWall(wall: Wall): void {
+    const d = this.disc;
+    const { x: ux, y: uy, z: uz } = wall.normal;
+    const away = d.px * ux + d.py * uy + d.pz * uz + wall.constant;
+    if (away > d.radius + 0.01) return;
+    const un = ux * d.nx + uy * d.ny + uz * d.nz;
+    // Riktning i discens plan som pekar mest mot väggen.
+    let ex = un * d.nx - ux, ey = un * d.ny - uy, ez = un * d.nz - uz;
+    let l = Math.sqrt(ex * ex + ey * ey + ez * ez);
+    if (l < 1e-5) {
+      if (Math.abs(d.ny) < 0.9) { ex = d.nz; ey = 0; ez = -d.nx; } else { ex = d.ny; ey = -d.nx; ez = 0; }
+      l = Math.sqrt(ex * ex + ey * ey + ez * ez);
+    }
+    ex /= l; ey /= l; ez /= l;
+    const fx = d.ny * ez - d.nz * ey, fy = d.nz * ex - d.nx * ez, fz = d.nx * ey - d.ny * ex;
+    const cap = un > 0 ? -d.hCore : d.hCore;
+    const r = d.rCore;
+    for (let i = 0; i < 3; i++) {
+      const c = i === 0 ? 1 : -0.5, s = i === 0 ? 0 : i === 1 ? 0.8660254 : -0.8660254;
+      const x = d.px + (ex * c + fx * s) * r + d.nx * cap - ux * d.edge;
+      const y = d.py + (ey * c + fy * s) * r + d.ny * cap - uy * d.edge;
+      const z = d.pz + (ez * c + fz * s) * r + d.nz * cap - uz * d.edge;
+      const depth = -(x * ux + y * uy + z * uz + wall.constant);
+      if (depth > 0) this.contact('wall', x, y, z, ux, uy, uz, depth);
     }
   }
 
@@ -479,8 +558,8 @@ export class PuttSimulation {
   }
 
   private dispatch(): void {
-    for (let i = 0; i < SURFACES.length; i++) {
-      const s = SURFACES[i]!;
+    for (let i = 0; i < PARTS.length; i++) {
+      const s = PARTS[i]!;
       const speed = this.peak[s];
       this.peak[s] = 0;
       if (speed < EVENT_MIN_SPEED) continue;

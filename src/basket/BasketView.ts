@@ -10,6 +10,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BASKET } from '../physics/basketDimensions';
+import { BasketMaterials } from './basketMaterials';
 import { ChainLinks, type ChainSource } from './chainLinks';
 
 /** Skuggtexturens läge på marken; samma tal som i tools/basket/build.py. */
@@ -22,6 +23,7 @@ export class BasketView {
   readonly shadow: Mesh;
   readonly linkCount: number;
   private readonly links: ChainLinks;
+  private readonly materials: BasketMaterials;
 
   private constructor(parts: Map<string, Mesh>, shadow: Mesh) {
     const part = (name: string): Mesh => {
@@ -43,6 +45,7 @@ export class BasketView {
       const map = (mesh.material as MeshStandardMaterial).map;
       if (map) map.anisotropy = 4;
     }
+    this.materials = new BasketMaterials(steel.material as MeshStandardMaterial, paint.material as MeshStandardMaterial, zinc);
     this.shadow = shadow;
     this.group.add(shadow);
     this.links = new ChainLinks(this.group, geometry('link_near'), geometry('link_far'), zinc);
@@ -68,6 +71,16 @@ export class BasketView {
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.set(SHADOW.x + SHADOW.size / 2, SHADOW.y, SHADOW.z + SHADOW.size / 2);
     return new BasketView(parts, shadow);
+  }
+
+  /** Id ur BASKET_STYLES. Byter bara färger, måtten är desamma. */
+  setStyle(id: string): void {
+    this.materials.setStyle(id);
+  }
+
+  /** Självlysande band som även lyser upp kedjor och bur. 0 är av, 1 passar kvällsbanan. */
+  setGlow(amount: number): void {
+    this.materials.setGlow(amount);
   }
 
   /** Anropas en gång per bildruta. Med kameran väljs detaljerade länkar på nära håll. */

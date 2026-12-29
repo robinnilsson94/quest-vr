@@ -1,110 +1,113 @@
-import {
-  BoxGeometry, CanvasTexture, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
-} from 'three';
-import { PUTTS, type Round } from './round';
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+import type { Stat } from './modes';
+import { createPanel, FONT } from './panel';
 
 const WIDTH = 1024;
 const HEIGHT = 640;
-const FONT = 'system-ui, sans-serif';
 
 export interface BoardInfo {
-  round: Round;
   headline: string;
+  distance: string;
+  stats: readonly Stat[];
   hint: string;
   disc: string;
   wind: number;
   /** Vindens riktning på tavlan: 0 = med spelaren mot korgen, positivt åt höger. */
   windAngle: number;
-  assist: string;
   power: number;
   fps: number;
 }
 
-/** Resultattavla på stolpar bredvid spelaren. Ritas bara om när något ändrats. */
+/** Tavla på stolpar vid banan, eller en liten svävande panel bredvid korgen i rummet. */
 export class Scoreboard {
   readonly group = new Group();
-  private readonly context: CanvasRenderingContext2D;
-  private readonly texture: CanvasTexture;
+  private readonly panel = createPanel(1.28, WIDTH, HEIGHT, false);
+  private readonly stand = new Group();
+  private room = false;
 
   constructor() {
-    const canvas = document.createElement('canvas');
-    canvas.width = WIDTH;
-    canvas.height = HEIGHT;
-    this.context = canvas.getContext('2d')!;
-    this.texture = new CanvasTexture(canvas);
-    this.texture.colorSpace = SRGBColorSpace;
-    this.texture.anisotropy = 4;
-    const face = new Mesh(new PlaneGeometry(0.96, 0.6), new MeshBasicMaterial({ map: this.texture, toneMapped: false, fog: false }));
-    face.position.set(0, 1.35, 0.021);
+    this.panel.mesh.position.set(0, 1.42, 0.021);
     const wood = new MeshStandardMaterial({ color: 0x4a3423, roughness: 0.85 });
-    const back = new Mesh(new BoxGeometry(1.02, 0.66, 0.035), wood);
-    back.position.y = 1.35;
-    this.group.add(face, back);
-    for (const x of [-0.42, 0.42]) {
-      const post = new Mesh(new BoxGeometry(0.06, 1.75, 0.05), wood);
-      post.position.set(x, 0.8, -0.04);
-      this.group.add(post);
+    const back = new Mesh(new BoxGeometry(1.34, 0.86, 0.035), wood);
+    back.position.y = 1.42;
+    this.stand.add(back);
+    for (const x of [-0.56, 0.56]) {
+      const post = new Mesh(new BoxGeometry(0.06, 1.95, 0.05), wood);
+      post.position.set(x, 0.88, -0.04);
+      this.stand.add(post);
     }
+    this.group.add(this.panel.mesh, this.stand);
+  }
+
+  /** I rummet ligger panelens mitt i gruppens origo. */
+  setRoom(room: boolean): void {
+    this.room = room;
+    this.stand.visible = !room;
+    this.group.scale.setScalar(1);
+    this.panel.mesh.position.set(0, room ? 0 : 1.42, room ? 0 : 0.021);
+    this.panel.mesh.scale.setScalar(room ? 0.6 : 1);
   }
 
   draw(info: BoardInfo): void {
-    const c = this.context;
-    const { round } = info;
+    const { context: c, texture } = this.panel;
     c.fillStyle = '#17241d';
     c.fillRect(0, 0, WIDTH, HEIGHT);
     c.textBaseline = 'alphabetic';
+    if (this.room) this.drawRoom(info);
+    else this.drawCourse(info);
+    texture.needsUpdate = true;
+  }
+
+  private drawCourse(info: BoardInfo): void {
+    const c = this.panel.context;
+    this.text(info.headline, 48, 100, 74, '#ffd24a', 700, WIDTH - 230);
+    this.stat('Avstånd', info.distance, 48, 185, 44, 92);
+    info.stats.forEach(({ label, value }, i) => this.stat(label, value, 300 + i * 240, 185, 44, 92));
+    this.text(info.disc, 48, 392, 46, '#dbe7de', 500, 440);
+    this.text(`Kraft ${Math.round(info.power * 100)} %`, 48, 456, 46, '#dbe7de', 500, 440);
+    this.text('Vind', 540, 392, 46, '#dbe7de', 500);
+    this.text(`${info.wind.toFixed(1).replace('.', ',')} m/s`, 540, 456, 46, '#dbe7de', 700);
+    if (info.wind > 0.05) this.arrow(890, 418, info.windAngle);
+    c.fillStyle = '#3b5144';
+    c.fillRect(48, 490, WIDTH - 96, 3);
+    info.hint.split('\n').forEach((line, i) => this.text(line, 48, 550 + i * 56, 45, '#ffffff', 500, WIDTH - 96));
+    this.fps(info.fps);
+  }
+
+  private drawRoom(info: BoardInfo): void {
+    this.text(info.headline, 40, 120, 104, '#ffd24a', 700, WIDTH - 80);
+    this.stat('Avstånd', info.distance, 40, 240, 76, 170, 560);
+    info.stats.slice(0, 1).forEach(({ label, value }) => this.stat(label, value, 600, 240, 76, 170, 390));
+    info.stats.slice(1).forEach(({ label, value }, i) => this.text(`${label} ${value}`, 40 + i * 500, 580, 84, '#ffffff', 600, 460));
+  }
+
+  private stat(label: string, value: string, x: number, y: number, small: number, large: number, width = 225): void {
+    this.text(label, x, y, small, '#a9bdb0', 500, width);
+    this.text(value, x, y + large + 10, large, '#ffffff', 700, width);
+  }
+
+  private text(text: string, x: number, y: number, size: number, color: string, weight: number, width?: number): void {
+    const c = this.panel.context;
     c.textAlign = 'left';
-    c.fillStyle = '#ffd24a';
-    c.font = `700 68px ${FONT}`;
-    c.fillText(info.headline, 48, 96, WIDTH - 240);
+    c.fillStyle = color;
+    c.font = `${weight} ${size}px ${FONT}`;
+    c.fillText(text, x, y, width);
+  }
 
-    this.stat('Avstånd', `${round.distance} m`, 48);
-    this.stat('Poäng', String(round.score), 300);
-    this.stat('Putt', `${Math.min(round.thrown + 1, PUTTS)}/${PUTTS}`, 520);
-    this.stat('Rekord', String(round.record), 780);
-
-    c.fillStyle = '#c6d6ca';
-    c.font = `38px ${FONT}`;
-    c.fillText(info.disc, 48, 392);
-    c.fillText(`I rad: ${round.streak}`, 48, 448);
-    c.fillText(`Hjälp: ${info.assist}`, 300, 448);
-    c.fillText(`Vind ${info.wind.toFixed(1).replace('.', ',')} m/s`, 600, 392);
-    c.fillText(`Kraft ${Math.round(info.power * 100)} %`, 600, 448);
-    this.arrow(910, 380, info.windAngle);
+  private fps(fps: number): void {
+    const c = this.panel.context;
     c.fillStyle = '#7f9486';
     c.textAlign = 'right';
     c.font = `28px ${FONT}`;
-    c.fillText(`${info.fps || '–'} fps`, WIDTH - 48, 52);
-    c.textAlign = 'left';
-    c.font = `38px ${FONT}`;
-
-    c.strokeStyle = '#3b5144';
-    c.lineWidth = 3;
-    c.beginPath();
-    c.moveTo(48, 490);
-    c.lineTo(WIDTH - 48, 490);
-    c.stroke();
-    c.fillStyle = '#ffffff';
-    c.font = `36px ${FONT}`;
-    info.hint.split('\n').forEach((line, i) => c.fillText(line, 48, 545 + i * 50, WIDTH - 96));
-    this.texture.needsUpdate = true;
-  }
-
-  private stat(label: string, value: string, x: number): void {
-    const c = this.context;
-    c.fillStyle = '#9fb3a6';
-    c.font = `34px ${FONT}`;
-    c.fillText(label, x, 180);
-    c.fillStyle = '#ffffff';
-    c.font = `700 92px ${FONT}`;
-    c.fillText(value, x, 278, 230);
+    c.fillText(`${fps || '–'} fps`, WIDTH - 36, 46);
   }
 
   private arrow(x: number, y: number, angle: number): void {
-    const c = this.context;
+    const c = this.panel.context;
     c.save();
     c.translate(x, y);
     c.rotate(angle);
+    c.scale(1.6, 1.6);
     c.fillStyle = '#ffd24a';
     c.beginPath();
     c.moveTo(0, -34);

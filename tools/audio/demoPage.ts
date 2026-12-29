@@ -10,11 +10,13 @@ const post = (path: string, body: BodyInit): Promise<Response> => fetch(path, { 
 async function render(trace: ReturnType<typeof traces>[number], seconds: number, stems: string): Promise<void> {
   const ctx = new OfflineAudioContext(2, RATE * seconds, RATE);
   const audio = new GameAudio({ context: ctx, baseUrl: '/audio/' });
+  audio.setSurface(trace.surface);
+  audio.setAmbience(({ grass: 'forest', snow: 'winter', rock: 'sea', floor: 'none' } as const)[trace.surface]);
+  if (stems !== 'dry') audio.ambience(true);
   await audio.whenReady();
   await audio.unlock();
   const eye = new Vector3(0, 1.65, 6), forward = new Vector3(0, -0.08, -1), up = new Vector3(0, 1, 0);
   const middle = new Vector3(0, 1.05, 0), p = new Vector3();
-  if (stems !== 'dry') audio.ambience(true);
   let e = 0, released = false, grabbed = false, ui = false;
   const step = (i: number): void => {
     const t = i / 72;
@@ -65,11 +67,19 @@ async function lifecycle(): Promise<void> {
   const mid = ctx.state;
   for (let i = 0; i < 30; i++) { frame(); await new Promise((r) => setTimeout(r, 50)); }
   const after = ctx.state;
-  a.ambience(false); a.dispose(); frame();
+  // Snabba banbyten: sena nedladdningar får inte störa, och bara den sista slingan ska finnas kvar.
+  const names = ['winter', 'sea', 'none', 'forest', 'sea', 'winter'] as const;
+  for (const n of names) { a.setAmbience(n); a.setSurface(n === 'winter' ? 'snow' : n === 'sea' ? 'rock' : n === 'none' ? 'floor' : 'grass'); frame(); }
+  await a.whenReady();
+  await new Promise((r) => setTimeout(r, 1500));
+  const inner = a as unknown as { bed: AudioBuffer; bedSource: AudioBufferSourceNode | null; bedGain: GainNode; grounds: AudioBuffer | null };
+  await post('/log', `banbyte: slinga ${inner.bed.duration.toFixed(1)} s, spelar ${inner.bedSource !== null}, nivå ${inner.bedGain.gain.value.toFixed(3)}, underlag ${inner.grounds !== null}`);
+  a.impact({ type: 'ground', position: p, speed: 4 }); a.impact({ type: 'wall', position: p, speed: 4 });
+  a.ambience(false); a.dispose(); frame(); a.setAmbience('sea'); a.ambience(true);
   const missing = new GameAudio({ baseUrl: '/nope/' });
   await missing.whenReady();
   await missing.unlock();
-  missing.impact({ type: 'cage', position: p, speed: 3 }); missing.ui('made'); missing.ambience(true);
+  missing.impact({ type: 'cage', position: p, speed: 3 }); missing.ui('made'); missing.ambience(true); missing.setSurface('rock'); missing.impact({ type: 'ground', position: p, speed: 3 });
   await post('/log', `livscykel: före unlock ${before}, efter suspend ${mid}, sedan ${after}; ${cost.toFixed(3)} ms per bildruta i värsta fall`);
 }
 
@@ -82,7 +92,7 @@ async function lifecycle(): Promise<void> {
   // Värsta fall: hårda träffar en halvmeter från örat
   const near = list[0]!;
   const at = [0.2, 1.6, 5.5];
-  await render({ name: 'near', frames: near.frames.map((f) => ({ ...f, energy: 3 })), events: Array.from({ length: 40 }, (_, i) => ({
+  await render({ name: 'near', surface: 'grass', frames: near.frames.map((f) => ({ ...f, energy: 3 })), events: Array.from({ length: 40 }, (_, i) => ({
     t: 1 + i * 0.06, type: ['chain', 'pole', 'band', 'cage', 'rim'][i % 5]!, pos: at, speed: 13 })) }, 10, 'dry');
   await lifecycle();
   await post('/done', '');

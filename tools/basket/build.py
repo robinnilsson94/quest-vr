@@ -11,7 +11,7 @@ from mathutils.bvhtree import BVHTree
 from PIL import Image, ImageDraw, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(f'{HERE}/../..')
 sys.path.insert(0, HERE)
-import textures
+import textures, stamps
 
 WORK = os.path.abspath(sys.argv[1]); os.makedirs(WORK, exist_ok=True)
 src = open(f'{ROOT}/src/physics/basketDimensions.ts').read()
@@ -99,13 +99,18 @@ def bolt(g, o, ax, r=.0065, h=.005):
 def rivet(g, o, ax, r=.004):
     lathe(g, [(r, 0), (r * .8, r * .4), (r * .4, r * .6), (1e-5, r * .65)], 7, 80, axis=(np.asarray(o, float), ax))
 def weld(g, o, r):
-    e = r * (.9 + .3 * rng.random(3)); a = rng.random() * TAU
-    t = np.linspace(0, np.pi, 4); lathe(g, [(max(1e-5, r * np.sin(x)), -r * np.cos(x)) for x in t], 5, 90, axis=(np.asarray(o, float), [np.cos(a), .5, np.sin(a)]))
+    """Svetsklump: ojämn, lite utdragen droppe."""
+    a = rng.random() * TAU; k = r * rng.uniform(.85, 1.15, 5)
+    t = np.linspace(0, np.pi, 5); lathe(g, [(max(1e-5, q * np.sin(x)), -q * 1.15 * np.cos(x)) for x, q in zip(t, k)], 7, 90, axis=(np.asarray(o, float), [np.cos(a), .5, np.sin(a)]))
 
 def cyl(r, y0, y1, b=.0015): return [(r - b, y0), (r - .3 * b, y0 + .3 * b), (r, y0 + b), (r, y1 - b), (r - .3 * b, y1 - .3 * b), (r - b, y1)]
 at = lambda R, y, a: np.array([R * np.cos(a), y, R * np.sin(a)])
 
 # ---------------------------------------------------------------- korg, stål
+# Delar som pulverlackas på vissa stilar får u + COAT (heltal, så att texturen ligger kvar). Läses i basketMaterials.ts.
+COAT = 64
+def coat(g, start):
+    for t in g.t[start:]: t[:, 0] += COAT - np.floor(t[:, 0].min())
 S = Geo()
 pr, top = B['poleRadius'], B['poleTop']
 H, D, Rc, wr, rr = B['rimHeight'], B['cageDepth'], B['cageRadius'], B['cageWireRadius'], B['rimTubeRadius']
@@ -119,6 +124,7 @@ lathe(S, [(pr, top - .0205), (pr + .0022, top - .02)], 20)
 lathe(S, [(pr + .008, -.05), (pr + .008, .1185), (pr + .0074, .1200), (pr + .006, .1205), (pr, .1205)], 20)
 bolt(S, [0, .085, pr + .0078], [0, 0, 1], .008, .007); bolt(S, at(pr + .0078, .085, np.radians(200)), at(1, 0, np.radians(200)), .008, .007)
 # korgens rör och trådar
+mark = len(S.t)
 ring(S, Rc, H - rr, rr, 72, 10)
 bend = .034; na = int(B['cageUprights'])
 for i in range(na):
@@ -128,7 +134,8 @@ for i in range(na):
     end = .034 if i % 2 == 0 else .150
     pts = [(Rc, H - rr), (Rc, H - .10)] + arc + [(.23, fy + wr), (end, fy + wr)]
     sweep(S, [at(r, y, a) for r, y in pts], wr, 5, caps=i % 2 == 1)
-    weld(S, at(Rc, H - 2 * rr, a), .0062)
+    weld(S, at(Rc, H - 2 * rr, a), .0058)
+    for y in (H - .068, H - .132): weld(S, at(Rc + wr, y - .0025, a + .010), .0036)
 for y in (H - .068, H - .132): ring(S, Rc + wr * 1.75, y, wr * .9, 72, 5)
 for R, seg in ((Rc - .040, 64), (.225, 48), (.155, 40), (.085, 28)): ring(S, R, fy - wr * .8, wr, seg, 5)
 # nav: hylsa, fläns och skruvar
@@ -136,8 +143,10 @@ lathe(S, [(pr + .001, fy - .0235), (.054, fy - .0235), (.0555, fy - .022), (.055
 lathe(S, [(pr + .0062, fy - .06), *cyl(pr + .0075, fy - .06, fy + .034), (pr, fy + .034)], 20)
 for k in range(3): bolt(S, at(pr + .0072, fy - .042, k * TAU / 3 + np.pi / 2), at(1, 0, k * TAU / 3 + np.pi / 2), .0062, .006)
 ring(S, pr + .0085, fy - .0155, .0032, 20, 5)
+coat(S, mark)
 # kedjehållare: två ringar, ekrar och krage
 ct, hr = B['chainTop'], .0028; hy = ct - hr
+mark = len(S.t)
 ring(S, B['outerTopRadius'], hy, hr, 72, 6); ring(S, B['innerTopRadius'], hy, hr, 48, 6)
 lathe(S, [(pr, ct - .016), *cyl(pr + .0075, ct - .016, B['bandTop'] + .004), (pr, B['bandTop'] + .004)], 20)
 for k in range(3): bolt(S, at(pr + .0072, ct + .045, k * TAU / 3 + np.pi / 2), at(1, 0, k * TAU / 3 + np.pi / 2), .0062, .006)
@@ -149,6 +158,15 @@ for k in range(9):
     a += np.radians(20); y = B['bandTop'] - .010
     sweep(S, [at(pr + .004, y, a), at(.16, y, a), at(Rb - .003, y, a)], .0040, 6)
     weld(S, at(Rb - .005, y, a), .006)
+coat(S, mark)
+# kedjekrokar: böjd tråd svetsad över ringen, en per slinga
+for cnt, R, o in ((int(B['outerStrands']), B['outerTopRadius'], 0), (int(B['innerStrands']), B['innerTopRadius'], .25)):
+    for k in range(cnt):
+        a = (k + o) / cnt * TAU; e = .0052
+        for sg in (-1, 1):
+            w = a + sg * .0062 / R
+            sweep(S, [at(R - .0045, hy + .0040, w), at(R + .0015, hy + e, w), at(R + .0052, hy + .0005, w), at(R + .0040, hy - .0062, w - sg * .0022 / R), at(R + .0005, hy - .0092, a)], .0017, 5)
+        weld(S, at(R - .003, hy + .0042, a), .0040)
 S.done()
 
 # ---------------------------------------------------------------- band och skylt, lack
@@ -206,7 +224,12 @@ LN, LF = link(10, 5, 1.04, True), link(8, 3, 1.24, False)
 def link_ao(g):  # mörkare på insidan och i ändarna där länkarna skaver
     inner = np.clip(-(norm(g.p * [1, 1, 0]) * g.n).sum(1), 0, 1); end = np.clip(np.abs(g.p[:, 1]) / .0137, 0, 1) ** 4
     return np.repeat((1 - .55 * inner - .15 * end * inner)[:, None], 3, 1)
-R0 = Geo(); ring(R0, B['chainBottomRadius'], 0, .0028, 36, 6); R0.done()
+R0 = Geo(); ring(R0, B['chainBottomRadius'], 0, .0028, 36, 6)
+for cnt, o in ((int(B['outerStrands']), 0), (int(B['innerStrands']), .25)):  # S-krokar kring samlingsringen
+    for k in range(cnt):
+        a = (k + o) / cnt * TAU + .02; R = B['chainBottomRadius']; tilt = rng.normal(0, .3); h = np.linspace(.4, 5.6, 8)
+        sweep(R0, [at(R + .0052 * np.cos(x), .0062 * np.sin(x) + .001, a + tilt * .03 * np.sin(x)) for x in h], .0016, 4)
+R0.done()
 
 # statiska kedjor för AO, skugga och provbilder
 def strands():
@@ -293,6 +316,7 @@ shadow(f'{ROOT}/public/textures/basket/shadow.webp')
 
 # ---------------------------------------------------------------- till Blender och GLB
 tex = f'{WORK}/tex'; os.makedirs(tex, exist_ok=True); textures.steel(tex); textures.paint(tex); textures.disc(tex)
+stamps.atlas(f'{ROOT}/public/textures/basket/stamps.webp')
 bpy.ops.wm.read_factory_settings(use_empty=True)
 def material(name, color=None, orm=None, rgb=(1, 1, 1), rough=.4, metal=1.0):
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; b = nt.nodes.get('Principled BSDF')
