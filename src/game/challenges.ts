@@ -19,10 +19,14 @@ export const STATIONS: readonly Station[] = [
   { distance: 6, angle: 20, shot: 'left' },
   { distance: 8, angle: -30, shot: 'hyzer' },
   { distance: 10, angle: 0, shot: 'free' },
+  // Cirkel 2
+  { distance: 12, angle: 0, shot: 'free' },
+  { distance: 15, angle: 0, shot: 'free' },
+  { distance: 20, angle: 0, shot: 'free' },
 ];
 const TRIES = 3;
 
-/** Tio stationer med var sitt krav. Tre försök på varje: 3, 2 eller 1 poäng. */
+/** Tretton stationer med var sitt krav. Tre försök på varje: 3, 2 eller 1 poäng. */
 export class Stations implements GameMode {
   readonly id = 'stations';
   readonly rapid = false;
@@ -108,7 +112,7 @@ export class Stations implements GameMode {
 }
 
 const WORD = 'HORSE';
-export const HORSE_DISTANCES = [3, 4, 5, 6, 7, 8, 10] as const;
+export const HORSE_DISTANCES = [3, 5, 7, 10, 12, 15, 18, 20] as const;
 type Side = 'player' | 'friend';
 
 /** Den som bestämmer väljer kast och måste sätta det själv. Då ska den andra göra om det, annars blir det en bokstav. */

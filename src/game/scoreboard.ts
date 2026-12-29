@@ -1,5 +1,6 @@
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
 import type { Stat } from './modes';
+import { boost } from './settings';
 import { createPanel, FONT } from './panel';
 
 const WIDTH = 1024;
@@ -16,6 +17,9 @@ export interface BoardInfo {
   wind: number;
   /** Vindens riktning på tavlan: 0 = med spelaren mot korgen, positivt åt höger. */
   windAngle: number;
+  /** Senaste kastets utgångsfart i m/s, 0 = inget kast än. */
+  speed: number;
+  /** Förstärkning av farten. 1 = verklig. */
   power: number;
   fps: number;
 }
@@ -66,7 +70,8 @@ export class Scoreboard {
     this.stat('Avstånd', info.distance, 48, 185, 44, 92);
     info.stats.forEach(({ label, value }, i) => this.stat(label, value, 300 + i * 240, 185, 44, 92));
     this.text(info.disc, 48, 392, 46, '#dbe7de', 500, 440);
-    this.text(`Kraft ${Math.round(info.power * 100)} %`, 48, 456, 46, '#dbe7de', 500, 440);
+    const help = info.power === 1 ? '' : ` (${boost(info.power)})`;
+    this.text(`Fart ${info.speed ? info.speed.toFixed(1).replace('.', ',') : '–'} m/s${help}`, 48, 456, 46, '#dbe7de', 500, 440);
     this.text('Vind', 540, 392, 46, '#dbe7de', 500);
     this.text(`${info.wind.toFixed(1).replace('.', ',')} m/s`, 540, 456, 46, '#dbe7de', 700);
     if (info.wind > 0.05) this.arrow(890, 418, info.windAngle);

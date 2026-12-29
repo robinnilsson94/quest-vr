@@ -1,5 +1,5 @@
 import type { CourseId } from '../world/courses';
-import type { ModeId } from './modes';
+import { PRACTICE_DISTANCES, type ModeId } from './modes';
 import type { Assist } from './throwTracker';
 
 export type WindLevel = 'av' | 'lätt' | 'hård';
@@ -9,7 +9,10 @@ export interface Settings {
   mode: ModeId;
   wind: WindLevel;
   assist: Assist;
+  /** Discens fart mot handens. 1 = verklig fart. */
   power: number;
+  /** Valt avstånd i träningsläget, meter. */
+  practice: number;
   /** Index i listan över flygegenskaper. */
   flight: number;
   design: string;
@@ -17,11 +20,12 @@ export interface Settings {
 }
 
 const KEY = 'quest-vr-val';
-export const MIN_POWER = 0.6;
-export const MAX_POWER = 1.8;
+/** Farthjälp: discens fart mot handens. 1 är verklig fart. */
+export const POWERS = [1, 1.25, 1.5, 1.75, 2] as const;
+export const boost = (power: number): string => `${String(power).replace('.', ',')}×`;
 
 const DEFAULTS: Settings = {
-  course: 'park', mode: 'classic', wind: 'lätt', assist: 'lätt', power: 1, flight: 0, design: '', basket: '',
+  course: 'park', mode: 'classic', wind: 'lätt', assist: 'lätt', power: 1, practice: 10, flight: 0, design: '', basket: '',
 };
 
 /** Tål trasig eller gammal data: okända värden ersätts med standardvärdet. */
@@ -36,18 +40,15 @@ export function parseSettings(text: string | null): Settings {
     allowed.includes(value as T) ? (value as T) : fallback;
   return {
     course: pick(raw.course, ['park', 'winter', 'coast'], DEFAULTS.course),
-    mode: pick(raw.mode, ['classic', 'ladder', 'timed', 'stations', 'horse'], DEFAULTS.mode),
+    mode: pick(raw.mode, ['classic', 'practice', 'ladder', 'timed', 'stations', 'horse'], DEFAULTS.mode),
     wind: pick(raw.wind, ['av', 'lätt', 'hård'], DEFAULTS.wind),
     assist: pick(raw.assist, ['av', 'lätt'], DEFAULTS.assist),
-    power: clampPower(typeof raw.power === 'number' && Number.isFinite(raw.power) ? raw.power : readNumber('quest-vr-kraft', 1)),
+    power: POWERS.find((p) => p === raw.power) ?? DEFAULTS.power,
+    practice: PRACTICE_DISTANCES.find((d) => d === raw.practice) ?? DEFAULTS.practice,
     flight: raw.flight === 1 || raw.flight === 2 ? raw.flight : 0,
     design: typeof raw.design === 'string' ? raw.design : '',
     basket: typeof raw.basket === 'string' ? raw.basket : '',
   };
-}
-
-export function clampPower(value: number): number {
-  return Math.min(MAX_POWER, Math.max(MIN_POWER, Math.round(value * 20) / 20));
 }
 
 export const loadSettings = (): Settings => parseSettings(read(KEY));

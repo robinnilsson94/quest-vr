@@ -2,10 +2,11 @@ import { Horse, Stations } from './challenges';
 import type { ShotId, ThrowInfo } from './shots';
 
 /** Spellägenas regler, utan beroende av grafik. Avstånd i meter, tid i sekunder. */
-export type ModeId = 'classic' | 'ladder' | 'timed' | 'stations' | 'horse';
+export type ModeId = 'classic' | 'practice' | 'ladder' | 'timed' | 'stations' | 'horse';
 
 export const MODES: readonly { id: ModeId; name: string }[] = [
   { id: 'classic', name: 'Klassisk' },
+  { id: 'practice', name: 'Träning' },
   { id: 'ladder', name: 'Stegen' },
   { id: 'timed', name: 'Tidspress' },
   { id: 'stations', name: 'Stationer' },
@@ -49,7 +50,8 @@ export interface GameMode {
 
 export const PUTTS = 20;
 export const MIN_DISTANCE = 3;
-export const MAX_DISTANCE = 15;
+/** Slutet på cirkel 2. */
+export const MAX_DISTANCE = 20;
 const START = 5;
 
 export function meters(value: number): string {
@@ -118,7 +120,7 @@ export class Classic implements GameMode {
   }
 }
 
-export const LADDER = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+export const LADDER = [3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20] as const;
 /** Kortare steg som ryms i ett vardagsrum. */
 export const ROOM_LADDER = [1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5] as const;
 
@@ -178,6 +180,60 @@ export class Ladder implements GameMode {
 
   restart(): void {
     this.step = this.thrown = this.streak = 0;
+  }
+}
+
+export const PRACTICE_DISTANCES = [5, 8, 10, 12, 14, 16, 18, 20] as const;
+
+/** Fritt antal puttar från ett valt avstånd, ut till slutet på cirkel 2. Rekordet är längsta satta putten. */
+export class Practice implements GameMode {
+  readonly id = 'practice';
+  readonly rapid = false;
+  readonly finished = false;
+  made = 0;
+  thrown = 0;
+  streak = 0;
+
+  constructor(public record = 0, public distance = 10) {}
+
+  release(): void {}
+
+  /** Nytt avstånd börjar om räkningen. */
+  choose(distance: number): void {
+    this.distance = distance;
+    this.restart();
+  }
+
+  register(made: boolean): string {
+    this.thrown++;
+    if (!made) {
+      this.streak = 0;
+      return 'Miss';
+    }
+    this.made++;
+    this.streak++;
+    this.record = Math.max(this.record, this.distance);
+    return this.streak >= 3 ? `${this.streak} i rad!` : 'Satt!';
+  }
+
+  tick(): boolean {
+    return false;
+  }
+
+  stats(): Stat[] {
+    return [
+      { label: 'Satta', value: `${this.made}/${this.thrown}` },
+      { label: 'I rad', value: String(this.streak) },
+      { label: 'Längsta', value: this.record ? meters(this.record) : '–' },
+    ];
+  }
+
+  summary(): string {
+    return '';
+  }
+
+  restart(): void {
+    this.made = this.thrown = this.streak = 0;
   }
 }
 
@@ -250,9 +306,10 @@ export class Timed implements GameMode {
   }
 }
 
-export function createMode(id: ModeId, record: number, room: boolean): GameMode {
+export function createMode(id: ModeId, record: number, room: boolean, practiceDistance = 10): GameMode {
   if (id === 'ladder') return new Ladder(record, room ? ROOM_LADDER : LADDER);
   if (id === 'stations') return new Stations(record, room);
+  if (id === 'practice' && !room) return new Practice(record, practiceDistance);
   // HORSE spelas mot medspelaren, som bara finns på banorna.
   if (id === 'horse' && !room) return new Horse(record);
   return id === 'timed' ? new Timed(record) : new Classic(record);

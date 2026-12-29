@@ -50,6 +50,16 @@ Uppskattade värden, inställda efter rimlighet och träffönstret:
 - Dämpning 18/s i slingor vid discen, 1,6/s i fria.
 - Studs: stolpe 0,08, ram 0,3, bur 0,25, band 0,35, vägg 0,4. Marken beror på underlaget, se nedan.
 
+## Fart som krävs
+Inga publicerade mätningar av putthastighet per avstånd hittades (sökt 2026-12-29). Värdena är därför **beräknade** med modellen ovan:
+lägsta utgångsfart där något av de provade kasten satt. Stabil putter, 1,2 m släpphöjd, 0,4 m framför spelaren, 8 varv/s, 5° hyzer, ingen vind, steg om 0,5 m/s.
+
+| Avstånd | 3 m | 5 m | 8 m | 10 m | 12 m | 15 m | 18 m | 20 m |
+|---|---|---|---|---|---|---|---|---|
+| m/s | 5 | 6,5 | 8,5 | 10 | 11 | 12,5 | 13,5 | 14 |
+
+Spelet ger discen handens uppmätta fart utan förstärkning. Mätningen läser 93–102 % av toppfarten i syntetiska svingar på 7–18 m/s.
+
 ## Träffönster (stabil putter, 100 kast per punkt, varierad hyzer, höjd och spinn)
 Sidled i cm från mitten, högerhänt backhand, andel i korgen i procent. Normal höjd är 1,00–1,18 m:
 

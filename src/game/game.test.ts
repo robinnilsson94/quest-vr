@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { DISCS, PuttSimulation } from '../physics';
 import { applyPlacement, facing, placeInFront, pointOnFloor, wallFrom } from './ar';
 import { buttonAt, layoutMenu } from './menu';
-import { Classic, Ladder, LADDER, MIN_DISTANCE, PUTTS, ROOM_LADDER, Timed } from './modes';
-import { clampPower, parseSettings } from './settings';
+import { Classic, Ladder, LADDER, MIN_DISTANCE, PUTTS, ROOM_LADDER, Practice, Timed } from './modes';
+import { parseSettings } from './settings';
 import { ThrowTracker } from './throwTracker';
 
 const wind = new Vector3();
@@ -59,6 +59,68 @@ describe('kast', () => {
       if (simulation.result === 'made') made++;
     }
     expect(made).toBeGreaterThanOrEqual(4);
+  });
+});
+
+/** En hand som svingar kort och snabbt: farten växer och avtar kring toppen. */
+function sharpSwing(peak: number, hz: number, assist: 'av' | 'lätt', power = 1, loft = 0.12, distance = 10, yaw = 0) {
+  const tracker = new ThrowTracker();
+  const p = new Vector3(0, 1.1, distance + 0.6);
+  const way = new Vector3(yaw, Math.sin(loft), -Math.cos(loft)).normalize();
+  for (let i = 0, t = 0; t < 0.33; i++, t = i / hz) {
+    const v = peak * Math.exp(-(((t - 0.28) / 0.11) ** 2));
+    p.addScaledVector(way, v / hz);
+    tracker.add(t, new Matrix4().makeRotationX(loft).setPosition(p));
+  }
+  return tracker.release('right', DISCS.stable, wind, assist, power)!;
+}
+
+describe('verklig fart', () => {
+  it('ger discen handens toppfart, även i snabba kast', () => {
+    for (const hz of [72, 90, 120]) {
+      for (const peak of [7, 10, 14, 18]) {
+        const speed = sharpSwing(peak, hz, 'av').velocity.length();
+        expect(speed / peak).toBeGreaterThan(0.93);
+        expect(speed / peak).toBeLessThan(1.02);
+      }
+    }
+  });
+
+  it('ändrar farten bara med farthjälpen, aldrig med sikthjälpen', () => {
+    const real = sharpSwing(9, 90, 'av').velocity.length();
+    expect(sharpSwing(9, 90, 'lätt').velocity.length()).toBeCloseTo(real);
+    expect(sharpSwing(9, 90, 'av', 1.5).velocity.length()).toBeCloseTo(real * 1.5);
+  });
+
+  it('når inte korgen från 20 m med samma arm som räcker på 5 m', () => {
+    const thrown = (speed: number, distance: number, power = 1) => {
+      for (let i = 0; i < 30; i++) {
+        const loft = 0.05 + (i % 10) * 0.02;
+        const yaw = [0, -0.015, 0.015][Math.floor(i / 10)]!;
+        const simulation = new PuttSimulation(DISCS.stable);
+        simulation.release(sharpSwing(speed, 90, 'lätt', power, loft, distance, yaw));
+        for (let step = 0; step < 250 && simulation.result === 'none'; step++) simulation.step(1 / 72);
+        if (simulation.result === 'made') return true;
+      }
+      return false;
+    };
+    expect(thrown(8, 5)).toBe(true);
+    expect(thrown(8, 20)).toBe(false);
+    expect(thrown(15, 20)).toBe(true);
+    expect(thrown(8, 20, 2)).toBe(true);
+  });
+});
+
+describe('träning', () => {
+  it('behåller avståndet och minns längsta satta putten', () => {
+    const practice = new Practice(12, 20);
+    practice.register(false);
+    expect(practice.distance).toBe(20);
+    expect(practice.record).toBe(12);
+    practice.register(true);
+    expect(practice.record).toBe(20);
+    practice.choose(8);
+    expect([practice.distance, practice.thrown, practice.record]).toEqual([8, 0, 20]);
   });
 });
 
@@ -134,8 +196,8 @@ describe('val', () => {
   it('tål trasig data', () => {
     expect(parseSettings('{').course).toBe('park');
     expect(parseSettings('null').mode).toBe('classic');
-    expect(parseSettings('{"course":"mars","mode":"timed","power":9}')).toMatchObject({ course: 'park', mode: 'timed', power: 1.8 });
-    expect(clampPower(1.0499)).toBe(1.05);
+    expect(parseSettings('{"course":"mars","mode":"timed","power":9}')).toMatchObject({ course: 'park', mode: 'timed', power: 1 });
+    expect(parseSettings('{"power":1.5,"practice":20}')).toMatchObject({ power: 1.5, practice: 20 });
   });
 });
 

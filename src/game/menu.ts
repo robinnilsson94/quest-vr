@@ -7,7 +7,7 @@ const ROW = 92;
 const LABEL = 190;
 const MARGIN = 28;
 const GAP = 12;
-const MAX_ROWS = 9;
+const MAX_ROWS = 10;
 const HEIGHT = HEADER + ROW * MAX_ROWS + 16;
 /** Meter. På menyns avstånd blir 40 punkter ungefär 1,7 grader. */
 const SIZE = 1.1;

@@ -11,11 +11,11 @@ import { pointOnFloor, RoomPlacer } from './ar';
 import { aimRay, Hands, pulse, showBeam, type HandInput } from './hands';
 import { Horse, HORSE_DISTANCES } from './challenges';
 import { Menu, type MenuRow } from './menu';
-import { createMode, meters, MODES, roundDistance, type GameMode } from './modes';
+import { createMode, meters, MODES, Practice, PRACTICE_DISTANCES, roundDistance, type GameMode } from './modes';
 import { Label } from './panel';
 import { Scoreboard } from './scoreboard';
 import { describeThrow, SHOTS, type ThrowInfo } from './shots';
-import { clampPower, loadSettings, markShown, readRecord, saveRecord, saveSettings, wasShown, type WindLevel } from './settings';
+import { boost, loadSettings, markShown, POWERS, readRecord, saveRecord, saveSettings, wasShown, type WindLevel } from './settings';
 
 const UP = new Vector3(0, 1, 0);
 const CHAIN_CENTER = new Vector3(0, 1.05, 0);
@@ -26,11 +26,9 @@ const FLIGHTS = [
 ] as const;
 const FRIEND_COLOR = 0xf6c62d;
 const FADE_TIME = 0.22;
-/** Handen rör sig långsammare utan discens tyngd, så farten skalas. 100 % på tavlan motsvarar detta. */
-const BASE_POWER = 1.6;
 const MAX_ON_GROUND = 6;
 const WIND: Record<WindLevel, readonly [number, number]> = { av: [0, 0], lätt: [0.3, 2.2], hård: [3, 6] };
-const HINT = 'Håll in greppet, svinga och släpp\nA/X: meny   B/Y: visa putt   Spak: disc, kraft';
+const HINT = 'Håll in greppet, svinga och släpp\nA/X: meny   B/Y: visa putt   Spak: disc';
 const TIP_COURSE = 'Håll in greppet, svinga mot korgen, släpp\nA eller X öppnar menyn';
 const TIP_ROOM = 'Håll in greppet, svinga mot korgen, släpp\nHåll B/Y och peka på golvet: flytta korgen';
 
@@ -101,6 +99,10 @@ export class Game {
   private thrower: Thrower = 'player';
   private timer = 0;
   private releaseDistance = 0;
+  /** Spelarens senaste utgångsfart, m/s. */
+  private releaseSpeed = 0;
+  /** Var kastet släpptes och markens höjd där. */
+  private readonly origin = new Vector3();
   private throwInfo: ThrowInfo | undefined;
   private shownDistance = 0;
   private holder: HandInput | null = null;
@@ -326,6 +328,8 @@ export class Game {
     const player = thrower === 'player';
     this.simulation.setSpec(player ? this.spec : DISCS.stable);
     this.simulation.release(state);
+    const { x, z } = state.position;
+    this.origin.set(x, this.place.groundHeight(x, z), z);
     this.flying = player ? this.createDisc() : this.friendDisc.clone();
     this.flying.castShadow = this.inRoom; // på banan ritas skuggan som en egen fläck
     this.flying.visible = true;
@@ -333,7 +337,9 @@ export class Game {
     this.thrower = thrower;
     this.releaseDistance = this.inRoom ? roundDistance(Math.hypot(this.head.x, this.head.z)) : this.mode.distance;
     if (player) {
-      this.throwInfo = describeThrow(state, side, this.head.y);
+      this.throwInfo = describeThrow(state, side, this.inRoom ? this.head.y : this.head.y - this.parts.rig.position.y);
+      this.releaseSpeed = state.velocity.length();
+      this.boardDirty = true;
       this.mode.release();
     }
     this.phase = 'flight';
@@ -352,11 +358,6 @@ export class Game {
 
   toggleAssist(): void {
     this.settings.assist = this.settings.assist === 'av' ? 'lätt' : 'av';
-    this.changed();
-  }
-
-  private changePower(step: number): void {
-    this.settings.power = clampPower(this.settings.power + step);
     this.changed();
   }
 
@@ -390,7 +391,6 @@ export class Game {
     }
     if (!inMenu) {
       if (input.stickX) this.nextDisc(input.stickX);
-      if (input.stickY) this.changePower(input.stickY * 0.05);
 
       if (input.released && this.eager === input) this.eager = null;
       if (input.pressed && (this.phase === 'fadeIn' || this.phase === 'fadeOut' || this.phase === 'result')) this.eager = input;
@@ -411,10 +411,11 @@ export class Game {
 
     if (this.holder === input && this.held) {
       input.hand.discSocket.updateWorldMatrix(true, false);
-      if (input.gamepad) input.tracker.add(time, input.hand.discSocket.matrixWorld);
+      // När spårningen tappas står kontrollen stilla i bilden; de proven skulle dra ned farten.
+      if (input.gamepad && input.space.visible) input.tracker.add(time, input.hand.discSocket.matrixWorld);
       if (input.released || !input.gamepad) {
         const { assist, power } = this.settings;
-        const state = input.gamepad ? input.tracker.release(input.side, this.spec, this.wind, assist, power * BASE_POWER) : null;
+        const state = input.gamepad ? input.tracker.release(input.side, this.spec, this.wind, assist, power) : null;
         this.dropHeld();
         // Tiden kan ha tagit slut medan discen hölls.
         if (state && this.phase === 'ready') {
@@ -530,7 +531,16 @@ export class Game {
         rows.push({ label: part[0]!.id === 'free' ? 'Kast' : '', options: part.map(({ id, name }) => ({ text: name, selected: mode.shot === id, action: pick({ shot: id }) })) });
       }
     }
-    const modes = MODES.filter(({ id }) => id !== 'horse' || !this.inRoom);
+    if (mode instanceof Practice) {
+      rows.push({
+        label: 'Avstånd',
+        options: PRACTICE_DISTANCES.map((d) => ({
+          text: `${d} m`, selected: mode.distance === d,
+          action: () => { mode.choose(d); settings.practice = d; this.changed(); if (this.phase === 'ready') this.arrange(); },
+        })),
+      });
+    }
+    const modes = MODES.filter(({ id }) => (id !== 'horse' && id !== 'practice') || !this.inRoom);
     rows.push({ label: 'Spel', options: modes.map(({ id, name }) => ({ text: name, weight: 3 + name.length, selected: this.mode.id === id, action: () => this.setMode(id) })) });
     const index = Math.max(0, DISC_DESIGNS.findIndex(({ id }) => id === settings.design));
     const design = DISC_DESIGNS[index]!;
@@ -550,14 +560,12 @@ export class Game {
       })),
     });
     if (!this.inRoom && !choosing) rows.push({ label: 'Vind', options: [choose('wind', 'av', 'Av'), choose('wind', 'lätt', 'Lätt'), choose('wind', 'hård', 'Hård')] });
-    rows.push({ label: 'Hjälp', options: [choose('assist', 'av', 'Av'), choose('assist', 'lätt', 'Lätt')] });
+    rows.push({ label: 'Sikthjälp', options: [choose('assist', 'av', 'Av'), choose('assist', 'lätt', 'Lätt')] });
     rows.push({
-      label: 'Kraft',
-      options: [
-        { text: '−', action: () => this.changePower(-0.05) },
-        { text: `${Math.round(settings.power * 100)} %`, weight: 2 },
-        { text: '+', action: () => this.changePower(0.05) },
-      ],
+      label: 'Farthjälp',
+      options: POWERS.map((value) => ({
+        text: boost(value), selected: settings.power === value, action: () => { settings.power = value; this.changed(); },
+      })),
     });
     rows.push({
       label: '',
@@ -576,7 +584,7 @@ export class Game {
   private newMode(): GameMode {
     const { mode } = this.settings;
     const place = this.place?.id ?? this.settings.course;
-    return createMode(mode, readRecord(mode, place), place === 'room');
+    return createMode(mode, readRecord(mode, place), place === 'room', this.settings.practice);
   }
 
   private setMode(id: GameMode['id']): void {
@@ -667,7 +675,11 @@ export class Game {
     this.flying.position.copy(state.position);
     this.flying.quaternion.copy(state.orientation);
     // Fysiken räknar med plan mark; utanför gräsplanen följer discen kullarna.
-    this.flying.position.y += this.place.groundHeight(state.position.x, state.position.z);
+    // Vid släppet är höjden redan den verkliga, så kullen under spelaren räknas in först efter några meter.
+    const ground = this.place.groundHeight(state.position.x, state.position.z);
+    const flown = Math.hypot(state.position.x - this.origin.x, state.position.z - this.origin.z);
+    const known = Math.max(0, 1 - flown / 4) * Math.min(1, Math.max(0, state.position.y / 0.8));
+    this.flying.position.y += ground - this.origin.y * known;
 
     // Skuggan läggs där solstrålen genom discen når marken.
     const [sunX, sunY, sunZ] = this.place.sunDirection;
@@ -675,6 +687,7 @@ export class Game {
     const reach = height / Math.max(0.2, sunY);
     const spread = 0.21 + height * 0.05;
     this.shadow.position.set(state.position.x - sunX * reach, 0.02, state.position.z - sunZ * reach);
+    this.shadow.position.y += this.place.groundHeight(this.shadow.position.x, this.shadow.position.z);
     if (this.inRoom) this.shadow.position.y = 0.004;
     this.shadow.scale.set(spread * 1.3, 1, spread * 1.3);
     this.shadow.material.opacity = Math.max(0.15, 0.75 - height * 0.25) * (this.inRoom ? 0.6 : 1);
@@ -751,6 +764,8 @@ export class Game {
     sun.position.set(...sunDirection).multiplyScalar(10).add(sun.target.position);
     this.board.group.position.set(1.95, 0, z - 1.75).applyAxisAngle(UP, angle);
     this.board.group.rotation.y = angle - 0.85;
+    // Bortom 15 m är marken inte helt plan.
+    for (const { position: at } of [rig, friend.group, this.board.group]) at.y = this.place.groundHeight(at.x, at.z);
   }
 
   private newWind(): void {
@@ -839,6 +854,7 @@ export class Game {
       disc: this.spec.name,
       wind: this.wind.length(),
       windAngle: Math.atan2(this.wind.x, -this.wind.z) + this.parts.rig.rotation.y,
+      speed: this.releaseSpeed,
       power: settings.power,
       fps: this.fps,
     });
@@ -846,7 +862,7 @@ export class Game {
 
   /** Discens läge och utgångspunkt för ett kast med musen på webbsidan. */
   mouseOrigin(): Vector3 {
-    return spare.set(0.15, 1.25, this.mode.distance - 0.5).applyAxisAngle(UP, this.parts.rig.rotation.y);
+    return spare.set(0.15, 1.25 + this.parts.rig.position.y, this.mode.distance - 0.5).applyAxisAngle(UP, this.parts.rig.rotation.y);
   }
 }
 

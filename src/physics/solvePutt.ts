@@ -20,7 +20,7 @@ export const CHAIN_TARGET = new Vector3(0, 1.08, 0);
 
 /** Typisk utgångsfart (m/s) för en putt på avståndet i meter. */
 export function puttSpeed(distance: number): number {
-  return Math.min(13, Math.max(7, 6 + 0.55 * distance));
+  return Math.min(15, Math.max(7, 6 + 0.45 * distance));
 }
 
 /** Bygger ett utkast. elevation och yaw i radianer, yaw = 0 mot -Z, positiv åt höger. */

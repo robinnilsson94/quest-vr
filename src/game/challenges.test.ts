@@ -43,7 +43,7 @@ describe('stationer', () => {
   it('tar slut efter sista stationen', () => {
     const game = new Stations();
     while (!game.finished) game.register(false, undefined, plain);
-    expect(game.summary()).toContain('0 av 30');
+    expect(game.summary()).toContain('0 av 39');
   });
 });
 

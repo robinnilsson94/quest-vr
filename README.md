@@ -12,15 +12,18 @@ Ett puttingspel i WebXR för Meta Quest, byggt med TypeScript, Three.js och Vite
 | A / X | Öppnar menyn. Peka och välj med avtryckaren |
 | B / Y på bana | Medspelaren visar en putt |
 | B / Y i rummet | Håll in, peka på golvet och släpp: flyttar korgen |
-| Spak i sidled / upp och ned | Flygegenskap / kraft |
+| Spak i sidled | Flygegenskap |
 
 | Spel | Regler |
 | --- | --- |
 | Klassisk | 20 puttar. Satt putt ger avståndet i poäng och en meter bakåt, miss en meter framåt |
+| Träning | Fritt antal puttar från valt avstånd, 5–20 m |
 | Stegen | Sätt varje avstånd innan du får gå vidare, på så få kast som möjligt |
 | Tidspress | Så många satta som möjligt på 60 sekunder |
-| Stationer | Tio stationer med krav, som vänster hand, anhyzer eller på knä. Tre försök per station |
+| Stationer | Tretton stationer, tio med krav som vänster hand, anhyzer eller på knä och tre i cirkel 2. Tre försök per station |
 | HORSE | Mot medspelaren Kim, bara på bana. Välj avstånd och kast, den som inte gör om det får en bokstav |
+
+**Fart:** discen får samma fart som handen hade, 1×. Tavlan visar senaste kastets fart. Farthjälp i menyn förstärker upp till 2×. Sikthjälpen ändrar bara riktningen, aldrig farten.
 
 Utan headset: dra uppåt över bilden och släpp.
 
