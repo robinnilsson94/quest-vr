@@ -4,7 +4,7 @@ Ett puttingspel i WebXR för Meta Quest, byggt med TypeScript, Three.js och Vite
 
 ## Spela
 
-**Spela på bana** (VR): Skogsparken, Vinterkväll eller Skärgården. **Spela i vardagsrummet** (AR): korgen ställs på ditt eget golv.
+**Spela på bana** (VR): Skogsparken, Vinterkväll, Skärgården, Klubbhuset (höst) eller Fjället. **Spela i vardagsrummet** (AR): korgen ställs på ditt eget golv.
 
 | Kontroll | Gör |
 | --- | --- |
