@@ -1,20 +1,20 @@
-import { BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, Mesh, MeshLambertMaterial, type Texture } from 'three';
+import { BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, Mesh, MeshLambertMaterial, type IUniform, type Texture } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { COMMON } from '../shading';
 import { HOUSE } from './layout';
 import { SEA_LEVEL, uniforms } from './shading';
 
-type Rgb = readonly [number, number, number];
+export type Rgb = readonly [number, number, number];
 const RED: Rgb = [0.50, 0.075, 0.04], WHITE: Rgb = [1.35, 1.3, 1.2], ROOF: Rgb = [0.16, 0.15, 0.15], GREY: Rgb = [0.62, 0.58, 0.53], DARK: Rgb = [0.035, 0.04, 0.045], STONE: Rgb = [1.1, 1.05, 1.05];
 
-function paint(g: BufferGeometry, c: Rgb): BufferGeometry {
+export function paint(g: BufferGeometry, c: Rgb): BufferGeometry {
   const n = g.getAttribute('position').count, a = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) a.set(c, i * 3);
   g.setAttribute('color', new BufferAttribute(a, 3));
   return g;
 }
 let seed = 0;
-function box(w: number, h: number, d: number, x: number, y: number, z: number, c: Rgb, rx = 0, rz = 0): BufferGeometry {
+export function box(w: number, h: number, d: number, x: number, y: number, z: number, c: Rgb, rx = 0, rz = 0): BufferGeometry {
   const g = new BoxGeometry(w, h, d), p = g.getAttribute('position'), n = g.getAttribute('normal'), uv = g.getAttribute('uv');
   const long = [w, h, d].indexOf(Math.max(w, h, d));
   seed += 0.37;
@@ -84,10 +84,10 @@ export function houseGeometry(): BufferGeometry {
 }
 
 /** Lambert med samma himmelsljus och dis som marken. */
-export function sceneryMaterial(map: Texture): MeshLambertMaterial {
+export function sceneryMaterial(map: Texture, light: Record<string, IUniform> = uniforms): MeshLambertMaterial {
   const material = new MeshLambertMaterial({ map, vertexColors: true });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, light);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;\nvarying vec3 vWorldN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorld = position;\nvWorldN = normal;');
