@@ -1,4 +1,5 @@
 import type { SimEvent, SimEventType, Surface } from '../physics/types';
+import { CHAINS } from './chainSprites';
 import { FOREST, SEA, SEA_LOOP, SURFACES, WINTER, WINTER_LOOP } from './courseSprites';
 import { KIM } from './kimSprites';
 import { AMBIENCE_LOOP, SPRITES } from './sprites';
@@ -65,7 +66,7 @@ interface Voice {
 }
 
 interface HitStyle {
-  readonly tiers: readonly [SpriteName, SpriteName, SpriteName];
+  readonly tiers: readonly [readonly number[], readonly number[], readonly number[]];
   /** Farter (m/s) där medel- respektive hårdvarianterna tar vid. */
   readonly medium: number;
   readonly hard: number;
@@ -75,12 +76,12 @@ interface HitStyle {
 }
 
 const HITS: Partial<Record<SimEventType, HitStyle>> = {
-  chain: { tiers: ['chain0', 'chain1', 'chain2'], medium: 3.2, hard: 8.5, full: 9, gain: 3.4 },
-  cage: { tiers: ['cage0', 'cage1', 'cage2'], medium: 1.6, hard: 4, full: 5, gain: 1.5 },
-  rim: { tiers: ['rim0', 'rim1', 'rim2'], medium: 2.2, hard: 6, full: 9, gain: 1.7 },
-  band: { tiers: ['band0', 'band1', 'band2'], medium: 2.5, hard: 6.5, full: 9, gain: 1.9 },
-  pole: { tiers: ['pole0', 'pole1', 'pole2'], medium: 1.5, hard: 4.5, full: 7, gain: 1.3 },
-  ground: { tiers: ['ground0', 'ground1', 'ground2'], medium: 1.5, hard: 4, full: 6, gain: 1.6 },
+  chain: { tiers: [CHAINS.soft, CHAINS.medium, CHAINS.hard], medium: 3.2, hard: 8.5, full: 9, gain: 1.3 },
+  cage: { tiers: [SPRITES.cage0, SPRITES.cage1, SPRITES.cage2], medium: 1.6, hard: 4, full: 5, gain: 1.5 },
+  rim: { tiers: [SPRITES.rim0, SPRITES.rim1, SPRITES.rim2], medium: 2.2, hard: 6, full: 9, gain: 1.7 },
+  band: { tiers: [SPRITES.band0, SPRITES.band1, SPRITES.band2], medium: 2.5, hard: 6.5, full: 9, gain: 1.9 },
+  pole: { tiers: [SPRITES.pole0, SPRITES.pole1, SPRITES.pole2], medium: 1.5, hard: 4.5, full: 7, gain: 1.3 },
+  ground: { tiers: [SPRITES.ground0, SPRITES.ground1, SPRITES.ground2], medium: 1.5, hard: 4, full: 6, gain: 1.6 },
 };
 
 const UI_GAIN: Record<UiSound, number> = { grab: 0.22, release: 0.25, catch: 0.5, made: 0.4, missed: 0.4, streak: 0.5 };
@@ -93,12 +94,15 @@ const GROUNDS: Readonly<Record<Exclude<Surface, 'grass'>, readonly [readonly num
 const NO_CALL: readonly number[] = [];
 
 const VOICES = 10;
+const CHAIN_VOICES = 5;
 const GRAINS = 14;
 const BIRD_VOICES = 2;
 /** Avstånd med full nivå (m). Kedjorna ska bära hela vägen till puttplatsen. */
 const NEAR = 2.5;
 const CHAIN_NEAR = 6;
-/** Så länge kedjorna får rassla efter en träff (s), varav sista delen tonar ut. */
+/** Den inspelade träffen har sitt eget rassel. Först när den nästan klingat ut får enstaka länkar höras (del av längden). */
+const TAIL = 0.75;
+/** Så länge kedjorna får klirra efter en träff (s), varav sista delen tonar ut. */
 const RATTLE = 4.5;
 const RATTLE_FADE = 2;
 /** En röst hörs längre bort än en disc mot gräs. */
@@ -112,14 +116,18 @@ export class GameAudio {
   private readonly ctx: BaseAudioContext | null = null;
   private readonly output!: GainNode;
   private readonly dry!: GainNode;
+  /** Kedjorna går förbi kompressorn och diskantlyftet: en inspelning ska få behålla anslag, klang och utklingning. */
+  private readonly chainBus!: GainNode;
   private readonly wet!: GainNode;
   private bedGain!: GainNode;
   private readonly voices: Voice[] = [];
+  private readonly chainVoices: Voice[] = [];
   private readonly birds: Voice[] = [];
   private readonly grains: { gain: GainNode; end: number }[] = [];
   private readonly chainPanner!: PannerNode;
   private readonly air!: Voice;
   private sfx: AudioBuffer | null = null;
+  private chains: AudioBuffer | null = null;
   private bed: AudioBuffer | null = null;
   private bedSource: AudioBufferSourceNode | null = null;
   private calls: AudioBuffer | null = null;
@@ -141,6 +149,7 @@ export class GameAudio {
   private lastMotion = 0;
   private chainHit = -Infinity;
   private splashEnd = 0;
+  private tailFrom = 0;
   private splashLevel = 0;
   private grainIndex = 0;
   private readonly lastPick = new Map<readonly number[], number>();
@@ -173,6 +182,19 @@ export class GameAudio {
     ceiling.curve = softCeiling();
     this.output.connect(compressor).connect(trim).connect(ceiling).connect(ctx.destination);
 
+    this.chainBus = ctx.createGain();
+    // Samma HRTF gröper ur 6,5-11 kHz rakt framifrån och lyfter basen. Rätta tillbaka mot inspelningen.
+    const notch = ctx.createBiquadFilter();
+    notch.type = 'peaking';
+    notch.frequency.value = 8600;
+    notch.Q.value = 1.3;
+    notch.gain.value = 10;
+    const bass = ctx.createBiquadFilter();
+    bass.type = 'lowshelf';
+    bass.frequency.value = 450;
+    bass.gain.value = -4;
+    this.chainBus.connect(notch).connect(bass).connect(ceiling);
+
     this.dry = ctx.createGain();
     // Chromiums HRTF dämpar 6-12 kHz rakt framifrån, just där kedjorna lever.
     const presence = ctx.createBiquadFilter();
@@ -191,9 +213,10 @@ export class GameAudio {
     this.bedGain.connect(this.output);
 
     for (let i = 0; i < VOICES; i++) this.voices.push(this.makeVoice());
+    for (let i = 0; i < CHAIN_VOICES; i++) this.chainVoices.push(this.makeVoice(this.chainBus));
     for (let i = 0; i < BIRD_VOICES; i++) this.birds.push(this.makeVoice());
     this.air = this.makeVoice();
-    this.chainPanner = this.makePanner();
+    this.chainPanner = this.makePanner(this.chainBus);
     this.chainPanner.refDistance = CHAIN_NEAR;
     for (let i = 0; i < GRAINS; i++) {
       const gain = ctx.createGain();
@@ -204,7 +227,10 @@ export class GameAudio {
     grainSend.gain.value = 0.25;
     this.chainPanner.connect(grainSend).connect(this.wet);
 
-    this.ready = this.fetch(ctx, 'sfx.ogg').then((b) => { this.sfx = b; });
+    this.ready = Promise.all([
+      this.fetch(ctx, 'sfx.ogg').then((b) => { this.sfx = b; }),
+      this.fetch(ctx, 'chains.ogg').then((b) => { this.chains = b; }),
+    ]).then(() => undefined);
     if (ctx instanceof AudioContext) document.addEventListener('visibilitychange', this.wake);
   }
 
@@ -228,7 +254,8 @@ export class GameAudio {
 
   /** 0-1. */
   setVolume(volume: number): void {
-    if (this.ctx) this.output.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)), this.ctx.currentTime, 0.03);
+    if (!this.ctx) return;
+    for (const bus of [this.output, this.chainBus]) bus.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)), this.ctx.currentTime, 0.03);
   }
 
   /** En gång per bildruta. Driver också fågelsången och väcker ljudet efter sessionsbyten. */
@@ -260,30 +287,35 @@ export class GameAudio {
     const wall = event.type === 'wall';
     const style = HITS[wall ? 'ground' : event.type];
     const ctx = this.ctx;
-    if (!style || !ctx || !this.sfx || !(event.speed > 0.05)) return;
+    if (!style || !ctx || !(event.speed > 0.05)) return;
     const { speed, position } = event;
-    const now = ctx.currentTime;
-    let level = speed < style.medium ? 0 : speed < style.hard ? 1 : 2;
-    let gain = style.gain * Math.min(1.1, (speed / style.full) ** 0.65);
-    let name = style.tiers[level]!;
+    const level = speed < style.medium ? 0 : speed < style.hard ? 1 : 2;
+    const gain = style.gain * Math.min(1.1, (speed / style.full) ** 0.65);
     if (event.type === 'chain') {
-      this.chainHit = now;
-      // Ett pågående stänk har redan rasslet; svagare följdslag blir korta skrammel ovanpå.
-      if (now < this.splashEnd && level < this.splashLevel) {
-        name = speed > 1 ? 'many' : 'few';
-        level = 0;
-        gain *= 1.3;
-      } else {
-        this.splashEnd = now + 0.5;
-        this.splashLevel = level;
-      }
+      this.hitChains(ctx, position, style.tiers[level]!, level, gain);
+      return;
     }
+    if (!this.sfx) return;
     if (style === HITS.ground && this.grounds && (wall || this.surface !== 'grass')) {
       const table = GROUNDS[wall || this.surface === 'grass' ? 'floor' : this.surface][level]!;
       this.play(this.grounds, table, position, gain * (wall ? WALL_GAIN : 1) * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, 0.3);
       return;
     }
-    this.play(this.sfx, SPRITES[name], position, gain * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, level === 2 ? 0.34 : 0.26, event.type === 'chain' ? CHAIN_NEAR : NEAR);
+    this.play(this.sfx, style.tiers[level]!, position, gain * jitterDb(1.5), 1 + (Math.random() - 0.5) * 0.09, level === 2 ? 0.34 : 0.26);
+  }
+
+  private hitChains(ctx: BaseAudioContext, position: Point, table: readonly number[], level: number, gain: number): void {
+    if (!this.chains) return;
+    const now = this.chainHit = ctx.currentTime;
+    // Ett pågående stänk har redan rasslet; svagare följdslag blir ett kort skrammel i det.
+    const follows = now < this.splashEnd && level < this.splashLevel;
+    // Kedjorna är alltid samma kedjor, så tonhöjden får knappt röra sig.
+    const rate = 1 + (Math.random() - 0.5) * 0.03;
+    const end = this.play(this.chains, follows ? CHAINS.few : table, position, gain * jitterDb(1.5), rate, 0.26, CHAIN_NEAR, this.chainVoices);
+    if (follows) return;
+    this.splashEnd = now + 0.5;
+    this.splashLevel = level;
+    this.tailFrom = Math.max(this.tailFrom, now + (end - now) * TAIL);
   }
 
   /**
@@ -292,22 +324,20 @@ export class GameAudio {
    */
   chainMotion(energy: number, position: Point): void {
     const ctx = this.ctx;
-    if (!ctx || !this.sfx || (ctx instanceof AudioContext && ctx.state !== 'running')) return;
+    if (!ctx || !this.chains || (ctx instanceof AudioContext && ctx.state !== 'running')) return;
     const now = ctx.currentTime;
     const dt = Math.min(0.05, now - this.lastMotion);
     this.lastMotion = now;
     const left = RATTLE - (now - this.chainHit);
-    if (!(energy > 0.0012) || dt <= 0 || left <= 0) return;
+    if (!(energy > 0.0012) || dt <= 0 || left <= 0 || now < this.tailFrom) return;
     place(this.chainPanner, position);
     // Farten går som roten ur energin, och kollisionstakten som farten (PhISEM).
-    const expected = Math.min(36, 45 * Math.sqrt(energy)) * dt;
+    const expected = Math.min(7, 40 * Math.sqrt(energy)) * dt;
     let count = Math.floor(expected);
     if (Math.random() < expected - count) count++;
-    const loud = Math.min(2, 2.6 * energy ** 0.3) * Math.min(1, left / RATTLE_FADE);
+    const loud = Math.min(0.7, energy ** 0.3) * Math.min(1, left / RATTLE_FADE);
     for (; count > 0; count--) {
-      const r = Math.random();
-      const name = energy > 0.12 && r < 0.5 ? 'many' : energy > 0.012 && r < 0.7 ? 'few' : 'link';
-      this.grain(ctx, name, now + Math.random() * dt, loud * (0.35 + 0.65 * Math.random()));
+      this.grain(ctx, this.chains, now + Math.random() * dt, loud * (0.35 + 0.65 * Math.random()));
     }
   }
 
@@ -507,12 +537,13 @@ export class GameAudio {
     this.start(ctx, voice, this.calls, table, scratch, callGain * jitterDb(3), 0.98 + Math.random() * 0.04, 0.5, ctx.currentTime);
   }
 
-  private play(buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number, near = NEAR): void {
+  /** Ger tiden då ljudet är slut. */
+  private play(buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number, near = NEAR, pool = this.voices): number {
     const ctx = this.ctx!;
     const now = ctx.currentTime;
-    let voice = this.voices[0]!;
+    let voice = pool[0]!;
     let worst = Infinity;
-    for (const v of this.voices) {
+    for (const v of pool) {
       if (v.end <= now) { voice = v; worst = 0; break; }
       const score = v.level * (v.end - now);
       if (score < worst) { worst = score; voice = v; }
@@ -526,6 +557,7 @@ export class GameAudio {
     }
     voice.panner.refDistance = near;
     this.start(ctx, voice, buffer, table, position, gain, rate, send, when);
+    return voice.end;
   }
 
   private start(ctx: BaseAudioContext, v: Voice, buffer: AudioBuffer, table: readonly number[], position: Point, gain: number, rate: number, send: number, when: number): void {
@@ -544,15 +576,15 @@ export class GameAudio {
     v.level = gain;
   }
 
-  private grain(ctx: BaseAudioContext, name: SpriteName, when: number, gain: number): void {
+  private grain(ctx: BaseAudioContext, buffer: AudioBuffer, when: number, gain: number): void {
     const g = this.grains[this.grainIndex]!;
     if (g.end > when) return; // alla korn upptagna: tätare hörs ändå inte
     this.grainIndex = (this.grainIndex + 1) % GRAINS;
-    const table: readonly number[] = SPRITES[name];
+    const table = CHAINS.link;
     const i = this.pick(table);
-    const rate = 0.86 + Math.random() * 0.26;
+    const rate = 0.98 + Math.random() * 0.04;
     const source = ctx.createBufferSource();
-    source.buffer = this.sfx;
+    source.buffer = buffer;
     source.playbackRate.value = rate;
     source.connect(g.gain);
     g.gain.gain.setValueAtTime(gain, when);
@@ -582,21 +614,21 @@ export class GameAudio {
     return i * 2;
   }
 
-  private makePanner(): PannerNode {
+  private makePanner(bus = this.dry): PannerNode {
     const panner = this.ctx!.createPanner();
     panner.panningModel = 'HRTF';
     panner.distanceModel = 'inverse';
     panner.refDistance = NEAR;
     panner.rolloffFactor = 0.8;
-    panner.connect(this.dry);
+    panner.connect(bus);
     return panner;
   }
 
-  private makeVoice(): Voice {
+  private makeVoice(bus = this.dry): Voice {
     const ctx = this.ctx!;
     const gain = ctx.createGain();
     const send = ctx.createGain();
-    const panner = this.makePanner();
+    const panner = this.makePanner(bus);
     gain.connect(panner);
     // Efterklangen tas efter panneringen så att den också avtar med avståndet.
     panner.connect(send).connect(this.wet);
