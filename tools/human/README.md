@@ -9,3 +9,9 @@ Kör i ordning (Blender som Python-modul, `bpy`, samt numpy, Pillow och scipy):
     python build_player.py           # public/models/player.glb (--quick för snabbtest)
 
 `shape.py` styr kroppsformen, `anim.py` nyckelrutorna (släppet = `RELEASE`), `skintex.py` huddetaljerna.
+
+Gång, upplockning och träffar (`life()` i `anim.py`) läggs sist i den färdiga filen utan att nät eller texturer rörs:
+
+    python add_clips.py              # efter build_player.py, eller när bara de klippen har ändrats
+
+Klippet `walk` går på stället i `WALK_SPEED`; `TAKE` och `STOW` är när handen når discen och när den byter hand.

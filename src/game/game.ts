@@ -9,6 +9,7 @@ import type { BasketShape } from '../physics/basketShapes';
 import { CHAIN_TARGET, DISCS, PuttSimulation, solvePutt, type DiscState, type Surface } from '../physics';
 import { COURSES, type CourseId } from '../world/courses';
 import { pointOnFloor, RoomPlacer } from './ar';
+import { FriendWalk, type Lying } from './friendWalk';
 import { aimRay, Hands, pulse, showBeam, type HandInput } from './hands';
 import { Horse, HORSE_DISTANCES } from './challenges';
 import { Menu, type Choice, type Section } from './menu';
@@ -17,6 +18,7 @@ import { Label } from './panel';
 import type { Surface as PointerSurface } from './surface';
 import { SpeechBubble, Tutorial } from './tutorial';
 import { Scoreboard } from './scoreboard';
+import { Shout } from './shout';
 import { describeThrow, SHOTS, type ThrowInfo } from './shots';
 import { boost, loadSettings, markShown, POWERS, readRecord, saveRecord, saveSettings, wasShown, type WindLevel } from './settings';
 
@@ -30,6 +32,9 @@ const FLIGHTS = [
 const FRIEND_COLOR = 0xf6c62d;
 const FADE_TIME = 0.22;
 const MAX_ON_GROUND = 6;
+/** Så hårt måste discen ta för att Kim ska säga aj, och så länge dröjer det innan nästa. */
+const OUCH_SPEED = 0.8;
+const OUCH_REST = 1.3;
 const WIND: Record<WindLevel, readonly [number, number]> = { av: [0, 0], lätt: [0.3, 2.2], hård: [3, 6] };
 const HINT = 'Håll in greppet, svinga och släpp\nA/X: meny och avsluta   B/Y: visa putt   Spak: flykt';
 const TIP_ROOM = 'Håll in greppet, svinga mot korgen, släpp\nHåll B/Y och peka på golvet: flytta korgen';
@@ -103,6 +108,11 @@ export class Game {
   private readonly fade: Mesh<SphereGeometry, MeshBasicMaterial>;
   private readonly shadow: Mesh<PlaneGeometry, MeshBasicMaterial>;
   private readonly ground: { mesh: Object3D; inBasket: boolean }[] = [];
+  private readonly walk: FriendWalk;
+  private readonly shout = new Shout();
+  private ouchRest = 0;
+  /** Skillnaden i höjd mellan världen och fysiken, som räknar med plan mark. */
+  private lift = 0;
   private readonly friendDisc: Object3D;
   private readonly templates = new Map<string, Object3D>();
   private readonly head = new Vector3(0, 1.65, 0);
@@ -131,6 +141,8 @@ export class Game {
   private spoken = '';
   private fps = 0;
   private boardDirty = true;
+  /** Ett kast har avgjorts, så att Kim kan gå fram när det tonar in igen. */
+  private landed = false;
   private shadowTurn = false;
 
   constructor(private readonly parts: GameParts) {
@@ -169,10 +181,15 @@ export class Game {
     friend.group.traverse((object) => (object.castShadow = shadows && object instanceof Mesh));
     friend.discSocket.add(this.friendDisc);
     friend.onRelease((socket) => this.friendThrow(socket));
+    this.walk = new FriendWalk(
+      this.ground, friend.pickTimes, (spot) => this.pickUp(spot), () => friend.stow(),
+      (x, z) => Math.abs(this.place?.groundHeight(x, z) ?? 0) < 0.3,
+    );
 
     if (this.settings.basket) this.setBasket(this.settings.basket);
     this.simulation.onEvent((event) => {
       if (event.type === 'made' || event.type === 'missed') return this.decide(event.type === 'made');
+      if (event.type === 'body') return this.ouch(event.position, event.speed);
       parts.audio.impact(event);
       if (event.type === 'chain') basket.hitChains(event.position, event.speed);
     });
@@ -243,7 +260,7 @@ export class Game {
     const changed = place.id !== this.place?.id;
     this.place = place;
     const room = place.id === 'room';
-    place.scene.add(basket.group, friend.group, this.board.group, this.shadow, this.placer.marker);
+    place.scene.add(basket.group, friend.group, this.board.group, this.shadow, this.shout.mesh, this.placer.marker);
     place.setBasket(basket.shape);
     renderer.toneMappingExposure = place.exposure;
     renderer.shadowMap.enabled = room || shadows;
@@ -268,7 +285,9 @@ export class Game {
     this.simulation.walls.length = 0;
     audio.setSurface(place.surface);
     audio.setAmbience(place.ambience);
+    if (!room) audio.loadVoice();
     this.clearDiscs();
+    this.sendHome();
     if (changed) this.mode = this.newMode();
     this.arrange();
   }
@@ -330,6 +349,7 @@ export class Game {
     for (const input of hands.all) this.handle(input, time, dt);
 
     this.simulation.step(dt);
+    this.moveFriend(dt);
     friend.update(dt);
     this.followFlight();
     basket.update(this.simulation.chains, view, dt);
@@ -339,6 +359,8 @@ export class Game {
     }
     this.advance(dt);
     this.coach(dt);
+    this.ouchRest -= dt;
+    this.shout.update(dt, friend.headPosition(position), this.head);
     this.menu.update(dt);
     this.dim(dt);
     if (this.boardDirty) this.draw();
@@ -370,6 +392,9 @@ export class Game {
     }
     const player = thrower === 'player';
     this.simulation.setSpec(player ? this.spec : DISCS.stable);
+    this.simulation.body = player && !this.inRoom ? this.parts.friend : null;
+    this.lift = 0;
+    if (this.simulation.body) this.parts.friend.updateBody(0);
     this.simulation.release(state);
     const { x, z } = state.position;
     this.origin.set(x, this.place.groundHeight(x, z), z);
@@ -406,13 +431,14 @@ export class Game {
 
   demonstrate(): void {
     // I HORSE puttar medspelaren bara när det är hans tur.
-    if (this.inRoom || !this.canThrow || this.mode.id === 'horse' || this.mode instanceof Tutorial || this.parts.friend.action === 'putt') return;
+    if (this.inRoom || !this.canThrow || this.mode.id === 'horse' || this.mode instanceof Tutorial || this.walk.away || this.parts.friend.action === 'putt') return;
     this.friendPutt();
   }
 
   private friendPutt(): void {
     this.park();
     this.removeBasketDiscs();
+    this.parts.friend.emptyHands();
     this.friendDisc.visible = true;
     this.parts.friend.play('putt');
     this.phase = 'flight';
@@ -752,7 +778,7 @@ export class Game {
       this.headline = this.mode.register(made, this.releaseDistance, this.throwInfo);
       this.keepRecord();
       if (made) for (const input of this.parts.hands.all) pulse(input, 0.35, 60);
-      if (!this.inRoom) friend.play(made ? 'celebrate' : 'disappointed');
+      if (!this.inRoom && !this.walk.away && !friend.hurting) friend.play(made ? 'celebrate' : 'disappointed');
       this.friendDisc.visible = false;
       if (this.mode.rapid) this.phase = 'ready';
     } else if (this.mode.turn === 'friend') {
@@ -809,7 +835,9 @@ export class Game {
     const ground = this.place.groundHeight(state.position.x, state.position.z);
     const flown = Math.hypot(state.position.x - this.origin.x, state.position.z - this.origin.z);
     const known = Math.max(0, 1 - flown / 4) * Math.min(1, Math.max(0, state.position.y / 0.8));
-    this.flying.position.y += ground - this.origin.y * known;
+    this.lift = ground - this.origin.y * known;
+    this.flying.position.y += this.lift;
+    if (this.simulation.body) this.parts.friend.updateBody(this.lift);
 
     // Skuggan läggs där solstrålen genom discen når marken.
     const [sunX, sunY, sunZ] = this.place.sunDirection;
@@ -841,13 +869,14 @@ export class Game {
         if (this.timer < 1.6 || (this.simulation.status !== 'settled' && this.timer < 5)) break;
         this.park();
         if (this.mode instanceof Tutorial || (this.thrower === 'friend' && !(this.mode instanceof Horse))) {
-          this.friendDisc.visible = true;
           this.phase = 'ready';
+          if (!this.fetch()) this.friendDisc.visible = !this.walk.away;
         } else if (this.mode.finished) {
           this.finish();
         } else if (this.inRoom) {
           this.phase = 'ready';
         } else {
+          this.landed = true;
           this.afterFade = () => this.arrange();
           this.beginFade();
         }
@@ -866,6 +895,8 @@ export class Game {
         this.fade.visible = false;
         this.phase = 'ready';
         this.timer = 0;
+        if (this.landed) this.fetch();
+        this.landed = false;
         break;
     }
   }
@@ -879,8 +910,6 @@ export class Game {
   private arrange(): void {
     if (!this.place) return;
     const { rig, friend } = this.parts;
-    const { sun, sunDirection } = this.place;
-    this.friendDisc.visible = true;
     this.boardDirty = true;
     this.newWind();
     if (this.inRoom) return;
@@ -888,15 +917,88 @@ export class Game {
     const angle = ((this.mode.angle ?? 0) * Math.PI) / 180;
     rig.position.set(0, 0, z).applyAxisAngle(UP, angle);
     rig.rotation.set(0, angle, 0);
-    friend.group.position.set(-1.7, 0, z + 0.2).applyAxisAngle(UP, angle);
-    if (this.mode instanceof Tutorial) friend.group.position.set(COACH.x, 0, z - COACH.ahead);
-    friend.group.rotation.y = Math.atan2(friend.group.position.x, friend.group.position.z);
-    sun.target.position.copy(friend.group.position).y = 0.9;
-    sun.position.set(...sunDirection).multiplyScalar(10).add(sun.target.position);
+    // Kim får fortsätta sin promenad i nästa kast, men inte när det är Kims tur eller om Kim nu skulle stå i vägen.
+    const line = { distance: z, angle };
+    const busy = this.walk.away && this.mode.turn !== 'friend' && !(this.mode instanceof Tutorial) && this.walk.moveHome(line);
+    if (!busy) {
+      this.sendHome();
+      this.walk.goHome(line);
+      friend.group.position.set(this.walk.x, 0, this.walk.z);
+      if (this.mode instanceof Tutorial) friend.group.position.set(COACH.x, 0, z - COACH.ahead);
+      friend.group.rotation.y = Math.atan2(friend.group.position.x, friend.group.position.z);
+      this.friendDisc.visible = true;
+    }
     this.board.group.position.set(1.95, 0, z - 1.75).applyAxisAngle(UP, angle);
     this.board.group.rotation.y = angle - 0.85;
     // Bortom 15 m är marken inte helt plan.
     for (const { position: at } of [rig, friend.group, this.board.group]) at.y = this.place.groundHeight(at.x, at.z);
+    this.aimSun();
+  }
+
+  /** Kims skugga ritas bara runt Kim, så solens kamera följer med. */
+  private aimSun(): void {
+    const { sun, sunDirection } = this.place!;
+    sun.target.position.copy(this.parts.friend.group.position).y += 0.9;
+    sun.position.set(...sunDirection).multiplyScalar(10).add(sun.target.position);
+  }
+
+  /** Avbryter promenaden. Discarna som Kim var på väg till är hämtade. */
+  private sendHome(): void {
+    for (let i = this.ground.length - 1; i >= 0; i--) {
+      if (this.walk.claimed(this.ground[i]!)) this.ground.splice(i, 1)[0]!.mesh.removeFromParent();
+    }
+    this.parts.friend.emptyHands();
+    if (this.parts.friend.action !== 'idle') this.parts.friend.play('idle');
+    this.walk.goHome({ distance: this.mode.distance, angle: ((this.mode.angle ?? 0) * Math.PI) / 180 });
+  }
+
+  /** Låter Kim gå och hämta discarna ibland. Sant om Kim går. */
+  private fetch(): boolean {
+    const { mode } = this;
+    if (this.inRoom || mode instanceof Tutorial || mode.rapid || mode.finished) return false;
+    if (!this.walk.wantsToGo(this.thrower) || mode.turn === 'friend') return false;
+    this.friendDisc.visible = false;
+    this.parts.friend.emptyHands();
+    this.walk.start();
+    return true;
+  }
+
+  private moveFriend(dt: number): void {
+    const { walk } = this;
+    if (!walk.away || !this.place || this.phase === 'loading') return;
+    const { friend } = this.parts;
+    walk.update(dt, this.head);
+    const { group } = friend;
+    group.position.set(walk.x, this.place.groundHeight(walk.x, walk.z), walk.z);
+    group.rotation.y = walk.yaw;
+    this.aimSun();
+    if (!walk.away) this.friendDisc.visible = true;
+    if (friend.hurting && walk.act === 'stand') return;
+    if (walk.act === 'walk') friend.walk(walk.pace);
+    else if (walk.act !== friend.action && (walk.act !== 'stand' || friend.action === 'walk')) friend.play(walk.act === 'stand' ? 'idle' : walk.act);
+  }
+
+  private pickUp(spot: Lying): void {
+    const i = this.ground.findIndex((disc) => disc === spot);
+    if (i < 0) return;
+    const { mesh } = this.ground.splice(i, 1)[0]!;
+    mesh.traverse((object) => (object.castShadow = this.parts.shadows));
+    this.parts.friend.take(mesh);
+    mesh.getWorldPosition(spare);
+    this.parts.audio.ui('grab', spare);
+  }
+
+  /** Spelarens disc träffade Kim. */
+  private ouch(at: Vector3, speed: number): void {
+    if (speed < OUCH_SPEED || this.ouchRest > 0) return;
+    this.ouchRest = OUCH_REST;
+    const { friend, audio } = this.parts;
+    friend.headPosition(position);
+    audio.ouch(position, speed / 9);
+    this.shout.say('Aj!');
+    if (friend.action === 'putt') return;
+    this.walk.interrupt(1.35);
+    friend.flinch(at.y + this.lift > position.y - 0.22);
   }
 
   private newWind(): void {
@@ -1036,7 +1138,7 @@ export class Game {
 
   private removeBasketDiscs(): void {
     for (let i = this.ground.length - 1; i >= 0; i--) {
-      if (this.ground[i]!.inBasket) this.ground.splice(i, 1)[0]!.mesh.removeFromParent();
+      if (this.ground[i]!.inBasket && !this.walk.claimed(this.ground[i]!)) this.ground.splice(i, 1)[0]!.mesh.removeFromParent();
     }
   }
 

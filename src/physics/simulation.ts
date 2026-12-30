@@ -3,7 +3,7 @@ import { BASKET } from './basketDimensions';
 import { FIXED_BASKET, type BasketShape } from './basketShapes';
 import { CHAIN_RADIUS, ChainSystem } from './chains';
 import { RigidDisc } from './rigidDisc';
-import type { DiscSpec, DiscState, SimEvent, SimEventType, SimResult, SimStatus, Surface, Wall } from './types';
+import type { DiscSpec, Obstacle, DiscState, SimEvent, SimEventType, SimResult, SimStatus, Surface, Wall } from './types';
 
 const CAGE_BOTTOM = BASKET.rimHeight - BASKET.cageDepth;
 const LID = BASKET.chainTop;
@@ -16,9 +16,12 @@ const MATERIAL = {
   cage: [0.25, 0.3],
   band: [0.35, 0.25],
   wall: [0.4, 0.3],
+  body: [0.2, 0.45], // kläder och kropp tar upp det mesta av farten
 } as const;
 type Part = keyof typeof MATERIAL | 'ground';
-const PARTS: readonly Part[] = ['chain', 'pole', 'rim', 'cage', 'band', 'ground', 'wall'];
+const PARTS: readonly Part[] = ['chain', 'pole', 'rim', 'cage', 'band', 'ground', 'wall', 'body'];
+/** En kropp så här nära släppet räknas inte förrän discen är fri från den, så att den som kastar bredvid någon inte träffar direkt. */
+const BODY_CLEARANCE = 0.12;
 
 interface GroundMaterial {
   readonly bounce: number;
@@ -133,6 +136,8 @@ export class PuttSimulation {
    * väggar som discen redan är bakom, eftersom planen är oändliga.
    */
   walls: Wall[] = [];
+  /** Någon som står i vägen, eller null. Sätts före release() och får flytta sig under kastet. */
+  body: Obstacle | null = null;
   status: SimStatus = 'idle';
   result: SimResult = 'none';
 
@@ -142,13 +147,14 @@ export class PuttSimulation {
   private readonly listeners: ((event: SimEvent) => void)[] = [];
   private readonly events: Record<SimEventType, SimEvent>;
   /** Hårdaste träffen per yta under pågående step(). */
-  private readonly peak: Record<Part, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0, wall: 0 };
-  private readonly lastEvent: Record<Part, number> = { chain: -1, pole: -1, rim: -1, cage: -1, band: -1, ground: -1, wall: -1 };
-  private readonly lastSpeed: Record<Part, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0, wall: 0 };
+  private readonly peak: Record<Part, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0, wall: 0, body: 0 };
+  private readonly lastEvent: Record<Part, number> = { chain: -1, pole: -1, rim: -1, cage: -1, band: -1, ground: -1, wall: -1, body: -1 };
+  private readonly lastSpeed: Record<Part, number> = { chain: 0, pole: 0, rim: 0, cage: 0, band: 0, ground: 0, wall: 0, body: 0 };
   private clock = 0;
   private flight = 0;
   private sinceHit = -1;
   private touchedGround = false;
+  private bodyClear = true;
   private stillTime = 0;
   private supported = false;
   private readonly activeWalls: Wall[] = [];
@@ -159,7 +165,7 @@ export class PuttSimulation {
     const make = (type: SimEventType): SimEvent => ({ type, position: new Vector3(), speed: 0 });
     this.events = {
       chain: make('chain'), pole: make('pole'), rim: make('rim'), cage: make('cage'),
-      band: make('band'), ground: make('ground'), wall: make('wall'), made: make('made'), missed: make('missed'),
+      band: make('band'), ground: make('ground'), wall: make('wall'), body: make('body'), made: make('made'), missed: make('missed'),
     };
   }
 
@@ -209,6 +215,7 @@ export class PuttSimulation {
     this.sinceHit = -1;
     this.touchedGround = false;
     this.stillTime = 0;
+    this.bodyClear = !this.body || !this.nearBody(BODY_CLEARANCE);
     const p = state.position;
     this.activeWalls.length = 0;
     for (const wall of this.walls) {
@@ -254,6 +261,7 @@ export class PuttSimulation {
         if (near) this.collideBasket();
         this.collideGround(h);
         for (let i = 0; i < this.activeWalls.length; i++) this.collideWall(this.activeWalls[i]!);
+        if (this.body) this.collideBody(this.body);
         if (this.supported) this.calm(h);
         this.settle(h);
       }
@@ -347,6 +355,22 @@ export class PuttSimulation {
     if (!d.closest(ax, ay, az, bx, by, bz, radius)) return;
     const { t, dist, gx, gy, gz } = d;
     this.contact(part, ax + bx * t - gx * dist, ay + by * t - gy * dist, az + bz * t - gz * dist, -gx, -gy, -gz, radius - dist);
+  }
+
+  private collideBody({ capsules: c }: Obstacle): void {
+    if (!this.bodyClear) {
+      this.bodyClear = !this.nearBody(BODY_CLEARANCE);
+      return;
+    }
+    for (let k = 0; k < c.length; k += 7) this.segment('body', c[k + 6]!, c[k]!, c[k + 1]!, c[k + 2]!, c[k + 3]!, c[k + 4]!, c[k + 5]!);
+  }
+
+  private nearBody(margin: number): boolean {
+    const c = this.body!.capsules;
+    for (let k = 0; k < c.length; k += 7) {
+      if (this.disc.closest(c[k]!, c[k + 1]!, c[k + 2]!, c[k + 3]!, c[k + 4]!, c[k + 5]!, c[k + 6]! + margin)) return true;
+    }
+    return false;
   }
 
   /** Tre punkter runt kanten på den sida som vetter mot planet; den djupaste är exakt. */

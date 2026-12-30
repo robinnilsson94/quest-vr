@@ -20,11 +20,11 @@ for i in 0 1 2 3 4; do
 done
 # Riktig discgolfkorg: Freesound 512684, CC0. Förhandslyssningen räcker och kräver ingen inloggning.
 [ -s "$OUT/basket.ogg" ] || curl -sSf --retry 3 -o "$OUT/basket.ogg" https://cdn.freesound.org/previews/512/512684_9514571-hq.ogg
-# Underlag, fåglar och ljudmiljöer (courses.py). Alla sidor anger CC0; se docs/licenses/audio.md.
+# Underlag, fåglar och ljudmiljöer (courses.py) och Kims röst (kim.py). Alla sidor anger CC0; se docs/licenses/audio.md.
 mkdir -p "$OUT/fs"
 for f in 543385_9067890 675895_2524442 505963_4024739 383457_7146007 455672_612689 730026_15664924 565728_1971023 342940_1772601 \
   725328_14889307 725331_14889307 811988_1481531 849566_7834424 352436_2247456 864872_4846901 730568_8140563 \
-  73497_1088850 75195_1088850 538015_11982267; do
+  73497_1088850 75195_1088850 538015_11982267 588557_1038806; do
   id=${f%_*}
   [ -s "$OUT/fs/$id.ogg" ] || curl -sSf --retry 3 -A quest-vr-asset-fetch/1.0 -o "$OUT/fs/$id.ogg" "https://cdn.freesound.org/previews/$((id / 1000))/$f-hq.ogg"
 done
