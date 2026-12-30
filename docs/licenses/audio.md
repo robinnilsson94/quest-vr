@@ -39,6 +39,9 @@ Licensen är läst på varje ljuds egen sida (Creative Commons 0) 2026-12-29. An
 | sea-events.ogg, måsar | Gull.wav | nigelcoop | https://freesound.org/people/nigelcoop/sounds/73497/ |
 | sea-events.ogg, måsar | Seagull trill and whine.wav | nigelcoop | https://freesound.org/people/nigelcoop/sounds/75195/ |
 | sea-events.ogg, måsar | Herring Gull 2.wav | Canardo55 | https://freesound.org/people/Canardo55/sounds/538015/ |
+| kim.ogg, Kims "aj" | Short Male Pain Sounds (kinda silly) | unfa | https://freesound.org/people/unfa/sounds/588557/ |
+
+`kim.ogg` byggs av `tools/audio/kim.py`. Rösten är inspelad, men ropen är på [a]; ansatsröret är utbytt så att de slutar i [j].
 
 ## Övrigt
 OpenGameArt och kenney.nl går inte att nå från byggmiljön. För den första tabellen är licensen läst i speglarnas README och
@@ -53,6 +56,7 @@ audio.com (licens saknas på sidan).
 sh tools/audio/fetch.sh /tmp/audio-src
 python tools/audio/synth.py /tmp/audio-src     # numpy, scipy, pillow, ffmpeg med libopus
 python tools/audio/courses.py /tmp/audio-src   # laddas per bana: underlag, fåglar, vinter, hav
+python tools/audio/kim.py /tmp/audio-src       # Kims "aj"
 python tools/audio/analyse.py                  # mätvärden per ljud
 node tools/audio/demo.mjs /tmp/audio-demo      # exempelkast genom spelets egen kod, kräver Chrome
 ```

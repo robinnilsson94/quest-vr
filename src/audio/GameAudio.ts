@@ -1,5 +1,6 @@
 import type { SimEvent, SimEventType, Surface } from '../physics/types';
 import { FOREST, SEA, SEA_LOOP, SURFACES, WINTER, WINTER_LOOP } from './courseSprites';
+import { KIM } from './kimSprites';
 import { AMBIENCE_LOOP, SPRITES } from './sprites';
 
 type SpriteName = keyof typeof SPRITES;
@@ -100,6 +101,8 @@ const CHAIN_NEAR = 6;
 /** Så länge kedjorna får rassla efter en träff (s), varav sista delen tonar ut. */
 const RATTLE = 4.5;
 const RATTLE_FADE = 2;
+/** En röst hörs längre bort än en disc mot gräs. */
+const VOICE_NEAR = 4;
 const STEAL_FADE = 0.012;
 /** Discen mot en vägg låter som mot golvet, fast svagare. */
 const WALL_GAIN = 0.7;
@@ -123,6 +126,8 @@ export class GameAudio {
   private lastCall: readonly number[] = NO_CALL;
   private grounds: AudioBuffer | null = null;
   private groundsRequested = false;
+  private kim: AudioBuffer | null = null;
+  private kimRequested = false;
   /** Räknas upp vid varje byte så att en sen nedladdning för en tidigare bana kastas. */
   private sceneToken = 0;
   private convolver!: ConvolverNode;
@@ -353,6 +358,24 @@ export class GameAudio {
       if (!b) this.groundsRequested = false; // försök igen vid nästa banbyte
     });
     this.ready = Promise.all([this.ready, load]).then(() => undefined);
+  }
+
+  /** Hämtar Kims röst första gången. */
+  loadVoice(): void {
+    const ctx = this.ctx;
+    if (this.kimRequested || !ctx) return;
+    this.kimRequested = true;
+    const load = this.fetch(ctx, 'kim.ogg').then((b) => {
+      this.kim = b;
+      if (!b) this.kimRequested = false;
+    });
+    this.ready = Promise.all([this.ready, load]).then(() => undefined);
+  }
+
+  /** Kim säger aj. Platsen är munnen, strength 0-1 är hur hårt discen tog. */
+  ouch(position: Point, strength: number): void {
+    if (!this.ctx || !this.kim) return;
+    this.play(this.kim, KIM.aj, position, 0.55 + 0.45 * Math.min(1, strength), 0.97 + Math.random() * 0.06, 0.22, VOICE_NEAR);
   }
 
   /** Väljer ljudmiljö och efterklang; ambience(true) slår på den. 'none' är inomhus: tyst och med rumsklang. */

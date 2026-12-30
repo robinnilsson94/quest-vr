@@ -204,8 +204,89 @@ def clips():
     return dict(idle=({}, 6.0, breathe(6.0)), putt=(putt, 2.4, None), celebrate=(cel, 2.6, None), disappointed=(dis, 3.0, None))
 
 
-def generate(rg):
+WALK_SPEED, WALK_TIME, STANCE = 1.35, 1.0, .62                          # m/s, sekunder per dubbelsteg, andel med foten i marken
+TAKE, STOW = .85, 1.55                                                  # när handen når discen och när den läggs i vänster hand
+
+
+def walk(t, c):
+    """Gång på stället. Foten i marken rör sig bakåt med exakt WALK_SPEED, så att den inte glider när Kim flyttas framåt."""
+    p = t / WALK_TIME; a = 2 * np.pi * p; w = lambda d=0: np.cos(a - 2 * np.pi * d); step = WALK_SPEED * WALK_TIME
+    c['pel'][:] = [.020 * w(.31), .012 * np.cos(2 * a - .6), -.052 - .017 * np.cos(2 * a - .55)]
+    c['pelr'][:] = [6 * w(), 4, 1.8 * w(.31)]; c['tor'][:] = [-5 * w(.03), 6 + 1.0 * np.cos(2 * a - 1), -1.0 * w(.31)]
+    c['look'][:] = [-.6 * w(.05), 7, 0]; c['clr'][:] = [0, -3 * w(.03)]; c['cll'][:] = [0, 2 * w(.03)]
+    for s, sg, q in (('r', 1, p % 1), ('l', -1, (p + .5) % 1)):
+        if q < STANCE: y = .46 - step * q
+        else:
+            u = (q - STANCE) / (1 - STANCE); y0, y1, m = .46 - step * STANCE, .46, -step * (1 - STANCE)
+            y = y0 * (2 * u ** 3 - 3 * u * u + 1) + m * (u ** 3 - 2 * u * u + u) + y1 * (3 * u * u - 2 * u ** 3) + m * (u ** 3 - u * u)
+        heel = PERIODIC(HEEL, q); z = max(0, PERIODIC(TOE, q)) if q >= STANCE else 0
+        if heel < 0: z = max(z, np.sin(rad(-heel)) * .19)
+        c['f' + s][:] = [sg * .082, y, z, 7, heel]
+    y = -.17 * w(.02); c['wr'][:] = [.300, .075 + y, .895 + (.55 if y > 0 else .25) * y * y / .17]; c['hr'][:] = [14, -72 + 95 * y, 0]; c['er'][:] = [.35, -1, -.1]
+    y = .09 * w(.02); c['wl'][:] = [-.325, .055 + y, .895 + .5 * y * y / .17]; c['hl'][:] = [-6, -76 + 80 * y, 0]; c['el'][:] = [-.35, -1, -.1]
+
+
+HEEL = {0: -17, .09: 0, .33: 0, .47: 13, .62: 50, .72: 52, .86: 12, .95: -14, 1: -17}
+TOE = {.62: 0, .70: .035, .80: .055, .90: .055, 1: .055}
+
+
+def PERIODIC(k, q):
+    t = np.array(sorted(k)); return float(PchipInterpolator(t, [k[x] for x in t])(np.clip(q, t[0], t[-1])))
+
+
+def life():
+    """Klippen där Kim rör sig: gå, plocka upp från marken eller ur korgen, och reagera på en träff."""
+    B = BASE
+    stow = dict(wr=[-.09, .315, 1.01], hr=[62, -8, 0], er=[.9, -.5, -.6], wl=[-.235, .265, .985], hl=[25, -35, 0], el=[-.8, -.9, -.3])
+    def arms(down, at, tip, left, hleft, er):
+        """Högerarmen: ned till discen, upp till vänster hand, tillbaka."""
+        return dict(
+            wr={0: B['wr'], .35: down, TAKE - .06: at, TAKE + .06: at, 1.18: [.20, .43, 1.0], STOW - .04: stow['wr'], STOW + .06: stow['wr'], 2.1: B['wr']},
+            hr={0: B['hr'], .35: [20, tip * .5, 0], TAKE: [6, tip, 0], 1.18: [25, -20, 0], STOW: stow['hr'], 2.1: B['hr']},
+            er={0: B['er'], TAKE: er, STOW: stow['er'], 2.1: B['er']},
+            wl={0: B['wl'], TAKE: left, 1.18: [-.32, .16, .93], STOW: stow['wl'], STOW + .08: stow['wl'], 2.1: B['wl']},
+            hl={0: B['hl'], TAKE: hleft, 1.18: [0, -52, 0], STOW: stow['hl'], 2.1: B['hl']}, el={0: B['el'], TAKE: B['el'], STOW: stow['el'], 2.1: B['el']},
+            gr={0: {'grip': 1}, .35: {'open': 1}, TAKE - .12: {'open': 1}, TAKE + .05: {'grip': 1}, STOW: {'grip': 1}, STOW + .15: {'open': 1}, 2.1: {'grip': 1}})
+
+    pickup = dict(
+        pel={0: B['pel'], TAKE - .05: [.01, .015, -.525], TAKE + .06: [.01, .015, -.525], 1.3: [.005, .01, -.07], 2.1: B['pel']},
+        pelr={0: B['pelr'], TAKE - .05: [18, 42, 2], TAKE + .06: [18, 42, 2], 1.35: [12, 5, 0], 2.1: B['pelr']},
+        tor={0: B['tor'], TAKE - .05: [30, 80, 6], TAKE + .06: [30, 80, 6], 1.38: [14, 12, 0], STOW: [12, 10, 0], 2.1: B['tor']},
+        look={0: B['look'], .3: [0, 34, 0], TAKE: [6, 52, 0], 1.3: [10, 30, 0], STOW: [16, 32, 0], 2.1: B['look']},
+        fl={0: B['fl'], .1: B['fl'], TAKE - .1: [-.125, -.185, 0, -30, 48], TAKE + .1: [-.125, -.185, 0, -30, 48], 1.28: B['fl'], 2.1: B['fl']},
+        **arms([.24, .46, .70], [.150, .545, .105], -34, [-.42, .13, .56], [-10, -70, 0], [1, -.2, .2]))
+    reach = dict(
+        pel={0: B['pel'], TAKE: [.02, .085, -.085], 1.3: [.005, .01, -.05], 2.1: B['pel']},
+        pelr={0: B['pelr'], TAKE: [14, 14, 0], 1.35: [12, 5, 0], 2.1: B['pelr']},
+        tor={0: B['tor'], TAKE: [20, 34, 2], 1.38: [14, 11, 0], STOW: [12, 10, 0], 2.1: B['tor']},
+        look={0: B['look'], .4: [0, 26, 0], TAKE: [0, 38, 0], 1.3: [10, 30, 0], STOW: [16, 32, 0], 2.1: B['look']},
+        fl={0: B['fl'], .1: B['fl'], TAKE: [-.125, -.185, 0, -36, 20], 1.28: B['fl'], 2.1: B['fl']},
+        **arms([.23, .40, 1.10], [.115, .640, .855], -42, [-.40, .02, .93], [-10, -60, 0], [1, -.1, .5]))
+
+    def hurt(hand, side, lean, where, turn, elbow):
+        """Rycker till bort från träffen, tar sig för stället, andas ut och rätar på sig."""
+        other = 'l' if side == 'r' else 'r'; o = B['w' + other]
+        return dict(
+            pel={0: B['pel'], .13: [0, -.055, -.075], .45: [0, -.035, -.085], 1.05: [0, -.02, -.065], 1.7: B['pel']},
+            pelr={0: B['pelr'], .13: [12, -2, 0], .45: [12, 7, 0], 1.7: B['pelr']},
+            tor={0: B['tor'], .13: [4, lean[0], 0], .40: [9, lean[1], where[0] * 14], 1.05: [8, lean[1] * .8, where[0] * 10], 1.7: B['tor']},
+            look={0: B['look'], .12: [0, lean[0] - 6, 0], .40: [turn, lean[2], -4], .95: [turn * .8, lean[2] * .8, -4], 1.25: [0, 2, 0], 1.7: B['look']},
+            clr={0: [0, 0], .13: [13, 0], .5: [7, 3], 1.7: [0, 0]}, cll={0: [0, 0], .13: [13, 0], .5: [7, 3], 1.7: [0, 0]},
+            fl={0: B['fl'], .06: B['fl'], .2: [-.125, -.215, .02, -36, 18], .32: [-.125, -.245, 0, -36, 6], 1.15: [-.125, -.245, 0, -36, 4], 1.32: [-.125, -.21, .02, -36, 14], 1.5: B['fl'], 1.7: B['fl']},
+            **{'w' + side: {0: B['w' + side], .15: [where[0] * 1.6, .36, where[2] - .06], .34: where, .62: list(np.add(where, [0, .006, -.03])), .88: where, 1.12: list(np.add(where, [0, .01, -.02])), 1.7: B['w' + side]},
+               'h' + side: {0: B['h' + side], .34: hand, 1.12: hand, 1.7: B['h' + side]},
+               'e' + side: {0: B['e' + side], .34: elbow, 1.12: elbow, 1.7: B['e' + side]},
+               'g' + side: {0: BASE['g' + side], .15: {'flat': 1}, .34: {'open': .7, 'flat': .3}, 1.12: {'open': 1}, 1.7: BASE['g' + side]},
+               'w' + other: {0: o, .15: [o[0] * 1.12, .20, 1.10], .5: [o[0] * 1.02, .17, 1.0], 1.7: o}})
+    # hand: azimut, spets upp, rullning. Vänster hand mot bröstet, höger när vänster är full, vänster mot huvudet.
+    hit = hurt([62, 12, 0], 'l', (-7, 22, 24), [-.145, .275, 1.225], 4, [-.9, -.1, -.6])
+    carry = hurt([72, 14, 78], 'r', (-7, 22, 24), [.150, .255, 1.215], 4, [.9, -.1, -.6])
+    head = hurt([48, 62, 0], 'l', (-15, 13, 16), [-.150, .235, 1.560], -10, [-1, .15, -.4])
+    return dict(walk=({}, WALK_TIME, walk), pickup=(pickup, 2.1, None), reach=(reach, 2.1, None), hit=(hit, 1.7, None), hitCarry=(carry, 1.7, None), hitHead=(head, 1.7, None))
+
+
+def generate(rg, sources=None):
     a = Animator(rg); out = {}
-    for n, (k, L, w) in clips().items():
+    for n, (k, L, w) in (sources or {**clips(), **life()}).items():
         out[n] = a.clip(k, L, w); print(f'{n}: {len(out[n])} rutor, utom räckhåll {a.miss * 1000:.0f} mm, höften sänkt {a.drop * 1000:.0f} mm, underarmsvridning', {k: round(v) for k, v in a.maxtw.items()})
     return out

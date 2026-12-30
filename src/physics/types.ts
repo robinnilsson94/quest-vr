@@ -50,9 +50,17 @@ export interface Wall {
   constant: number;
 }
 
+/**
+ * En kropp som discen kan träffa: kapslar med sju tal var, (x, y, z) i ena änden, vektorn till den andra och radien.
+ * Ägaren skriver nya värden när kroppen rör sig.
+ */
+export interface Obstacle {
+  readonly capsules: Float64Array;
+}
+
 export type SimStatus = 'idle' | 'flying' | 'inChains' | 'settled';
 export type SimResult = 'none' | 'made' | 'missed';
-export type SimEventType = 'chain' | 'pole' | 'rim' | 'cage' | 'band' | 'ground' | 'wall' | 'made' | 'missed';
+export type SimEventType = 'chain' | 'pole' | 'rim' | 'cage' | 'band' | 'ground' | 'wall' | 'body' | 'made' | 'missed';
 
 /** Objektet återanvänds: kopiera värden som ska sparas efter återanropet. */
 export interface SimEvent {
